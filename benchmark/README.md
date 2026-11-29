@@ -34,6 +34,10 @@ julia --project=benchmark benchmark/run.jl --backends=CPU --n=1024,2048 --leaf=5
 Run with one Julia thread (the default), as the docs page does. The BLAS library uses its own
 threads.
 
+The script is three files: `run.jl` reads the command line and starts the run; `routines.jl` has
+the six routines, their test matrices and exactly what each line calls; `harness.jl` measures the
+points (the timing rule, the GPU waits) and writes the results.
+
 ## Routines
 
 | Name | NextLA (dense) | NextLA (mixed precision) | Vendor |
