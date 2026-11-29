@@ -1,4 +1,4 @@
-# recsyrk! (src/dense/blas/syrk/recsyrk.jl): recursive C = alpha A Aᵀ + beta C on one triangle (B25 untested).
+# recsyrk! (src/dense/blas/syrk/recsyrk.jl): recursive C = alpha A Aᵀ + beta C on one triangle (B25's size and threshold checks untested).
 
 test_params(n = "order of C", k = "columns of A", block = "size where the recursion stops")   # the number options it takes (--params)
 
@@ -22,7 +22,7 @@ end
 _recsyrk_eps(T, k) = T === Float16 ? Float64(eps(Float16)) + sqrt(k) * eps(Float32) : sqrt(k) * Float64(eps(T))
 
 for (backend_name, ArrayType, synchronize) in available_backends()
-    # Metal's syrk! takes no views, so leaves past the first fail, and Float16 needs gemmEx! (B50): the newer testsets skip it.
+    # Metal: syrk! takes no views, which every leaf past the first is, so the testsets marked metal || skip it.
     metal = backend_name == "Metal"
 
     @testset "RECSYRK [$backend_name]" begin
@@ -67,7 +67,7 @@ for (backend_name, ArrayType, synchronize) in available_backends()
         end
 
         # Float16: A Aᵀ past floatmax(Float16), brought back by alpha; finite only if the sums stay in Float32.
-        metal || @testset "Float16 sums in Float32, uplo=$uplo" for T in backend_types(ArrayType, (Float16,)), uplo in test_flags(:uplo, ('L', 'U'))
+        @testset "Float16 sums in Float32, uplo=$uplo" for T in backend_types(ArrayType, (Float16,)), uplo in test_flags(:uplo, ('L', 'U'))
             A0, C0 = T.(300 .+ 10 .* rand(40, 16)), rand(T, 40, 40)
             Cd = ArrayType(copy(C0))
             NextLA.recsyrk!(T(2)^-10, ArrayType(A0), T(0.5), Cd, 16; uplo)
@@ -133,10 +133,20 @@ for (backend_name, ArrayType, synchronize) in available_backends()
             T = supports_float64(ArrayType) ? Float64 : Float32
             @test_throws ArgumentError NextLA.recsyrk!(one(T), ArrayType(rand(T, 8, 2)), one(T), ArrayType(rand(T, 8, 8)); uplo='X')
         end
+
+        # uplo in either case, as BLAS and LAPACK take it.
+        @testset "lowercase uplo gives the same result, uplo=$uplo" for uplo in test_flags(:uplo, ('L', 'U'))
+            T = supports_float64(ArrayType) ? Float64 : Float32
+            A, C0 = ArrayType(rand(T, 40, 8)), rand(T, 40, 40)
+            c, d = ArrayType(copy(C0)), ArrayType(copy(C0))
+            NextLA.recsyrk!(one(T), A, one(T), c, 16; uplo=uplo)
+            NextLA.recsyrk!(one(T), A, one(T), d, 16; uplo=lowercase(uplo))
+            @test Array(d) == Array(c)
+        end
     end
 end
 
-# The parallel diagonal-block path with 4 threads equals the sequential one.
+# The parallel diagonal-block path equals the sequential one, in a child Julia with test_threads() threads (--threads, default 4).
 cpu_wanted() && @testset "RECSYRK parallel with 4 threads [CPU]" begin
     code = """
     using NextLA, Random

@@ -71,11 +71,11 @@ Notes:
   recursion runs on CUDA (`Float16`, and the leaves of the mixed-precision solve), its leaf solves
   and multiplies are cuBLAS `trsm!`/`trmm!` and its updates are cuBLAS GEMMs; `Float16` is worked in
   `Float32` copies, as cuBLAS has no `Float16` TRSM.
-- [`gemm!`](@ref) on CUDA sends `Float32` matrices, views and transposes to cuBLAS. Other types call
-  `mul!`, which for a view of a device array can reach a generic GPU kernel, except when the output
-  shares a device buffer with an input without overlapping it (a one-column block of a recursion,
-  which newer Julia versions' `mul!` refuses): that case goes to cuBLAS too, with `Float16`
-  accumulating in `Float32` there (`mul!` accumulates `Float16` in `Float16`).
+- [`gemm!`](@ref) on CUDA sends `Float32` matrices, views and transposes to cuBLAS, and `Float16`
+  too, through `gemmEx!` with `Float32` sums. Other types call `mul!`, which for a view of a device
+  array can reach a generic GPU kernel, except when the output shares a device buffer with an input
+  without overlapping it (a one-column block of a recursion, which newer Julia versions' `mul!`
+  refuses): that case goes to cuBLAS too.
 - `larfb!`, and so `unmqr!`, applies the block reflector with cuBLAS GEMM/TRMM on CUDA for `Float32`
   and `ComplexF32` (`side = 'L'`); `Float64` keeps the portable code, which is faster there.
 - [`potrf!`](@ref) has no generic device fallback, so on oneAPI and Metal, where NextLA has no
@@ -103,7 +103,7 @@ Notes:
 |:-------------------------|:------------------------------------------------------------------------|
 | `Float64`, `Float32`     | Supported by every routine below.                                       |
 | `ComplexF64`, `ComplexF32` | Supported by every routine below; `cholesky_lower!` gives wrong results, and `potrf_recursive!` is correct only when the matrix fits in one leaf (`n` ≤ `block_size`). |
-| `Float16`                | Portable kernels. `recgemm!`, `recsyrk!` and the triangular solve and multiply accumulate in `Float32`; `gemm!` and `gemmEx!` accumulate in `Float16` on the CPU unless `gemmEx!` is given `compute_type = Float32`. Not in `syrk!`, the CPU batched routines or `getrf2!`. |
+| `Float16`                | Portable kernels. `recgemm!`, `recsyrk!` and the triangular solve and multiply accumulate in `Float32`; `gemm!` accumulates `Float16` in `Float32` on the CPU and CUDA (strided matrices); on AMDGPU, Metal and oneAPI it calls `mul!`, which may accumulate in `Float16`. `gemmEx!` with only `Float16` operands accumulates in `Float16` unless it is given `compute_type = Float32`. Not in `syrk!`, the CPU batched routines or `getrf2!`. |
 | `BFloat16`               | From [BFloat16s.jl](https://github.com/JuliaMath/BFloat16s.jl). As `Float16`, and no Cholesky (`potrf!`, `potrf_recursive!`). |
 | `Float8_E5M2`            | Storage type for mixed-precision off-diagonal blocks.                   |
 

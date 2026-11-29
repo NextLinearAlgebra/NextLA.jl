@@ -58,6 +58,7 @@ true
 ```
 """
 function pemv!(trans::Char, storev::Char, m::Integer, n::Integer, l::Integer, alpha::T, A::AbstractMatrix{T}, x::AbstractVector{T}, beta::T, y::AbstractVector{T}, work::AbstractVector{T}) where {T}
+    trans, storev = uppercase(trans), uppercase(storev)   # flags in either case, as BLAS and LAPACK take them
     # Input validation
     if trans != 'N' && trans != 'T' && trans != 'C'
         throw(ArgumentError("illegal value of trans"))
@@ -235,6 +236,7 @@ true
 ```
 """
 function pemv!(trans::Char, storev::Char, alpha::T, A::AbstractMatrix{T}, x::AbstractVector{T}, beta::T, y::AbstractVector{T}) where {T}
+    trans, storev = uppercase(trans), uppercase(storev)   # flags in either case, as BLAS and LAPACK take them
     # Determine dimensions
     m, n = size(A)
     l = min(m, n)  # Default panel size

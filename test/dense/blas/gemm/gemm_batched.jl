@@ -1,3 +1,4 @@
+# gemm_batched!, gemmEx_batched!, pointer batches and BatchPtrDescriptor (src/dense/blas/gemm/gemm_batched.jl).
 
 test_params(batch = "matrices in a batch")   # the number options it takes (--params)
 
@@ -5,15 +6,9 @@ using Test
 using LinearAlgebra
 using Logging
 
-# gemm_batched!, gemmEx_batched!, pointer batches (src/dense/blas/gemm/gemm_batched.jl).
-
 cpu_wanted() && @testset "gemmEx_batched! is not exported" begin
     @test !(:gemmEx_batched! in names(NextLA))
 end
-
-_apply_transpose(A::AbstractMatrix, trans::Char) =
-    trans == 'N' ? A : trans == 'T' ? transpose(A) : trans == 'C' ? adjoint(A) :
-    throw(ArgumentError("Unsupported transpose flag `$trans`"))
 
 @testset "batched gemm" begin
     # Tiny fixture, so every backend runs the same arithmetic path cheaply.
@@ -34,15 +29,15 @@ _apply_transpose(A::AbstractMatrix, trans::Char) =
 
     # Reference of the pointer batch, reused for the equivalent strided layout.
     expected_batch = [
-        alpha_batch * _apply_transpose(A_batch[i], transA_batch) *
-        _apply_transpose(B_batch[i], transB_batch) +
+        alpha_batch * _test_op(A_batch[i], transA_batch) *
+        _test_op(B_batch[i], transB_batch) +
         beta_batch * C_batch[i]
         for i in eachindex(A_batch)
     ]
 
     expected_batch3 = cat(expected_batch..., dims = 3)
     expected_batch_mixed = [
-        Float32(alpha_batch) .* Float32.(_apply_transpose(A_batch_mixed[i], transA_batch) * _apply_transpose(B_batch_mixed[i], transB_batch))
+        Float32(alpha_batch) .* Float32.(_test_op(A_batch_mixed[i], transA_batch) * _test_op(B_batch_mixed[i], transB_batch))
         for i in eachindex(A_batch_mixed)
     ]
     expected_batch3_mixed = cat(expected_batch_mixed..., dims = 3)
@@ -122,7 +117,7 @@ _apply_transpose(A::AbstractMatrix, trans::Char) =
                 sync(C_single_half)
                 @test Array(C_single_half) ≈ Float16.(expected_single_mixed)
             else
-                # Unsupported backends fail visibly.
+                # Metal and oneAPI have no gemmEx!.
                 @test_throws ArgumentError NextLA.gemmEx!(
                     transA_batch, transB_batch, alpha_batch, A_single_dev, B_single_dev, beta_batch, C_single_dev
                 )
@@ -229,7 +224,7 @@ _apply_transpose(A::AbstractMatrix, trans::Char) =
                 sync(C_batch3_half_dev)
                 @test Array(C_batch3_half_dev) ≈ expected_batch3_half
             else
-                # Unsupported backends fail visibly.
+                # No mixed-type batches on the CPU, Metal or oneAPI.
                 @test_throws ArgumentError NextLA.gemmEx_batched!(
                     transA_batch, transB_batch, alpha_batch,
                     _to_backend(AT, cat(A_batch_mixed..., dims = 3)),
@@ -444,7 +439,7 @@ end
                 end
             end
 
-            # An invalid compute type throws ArgumentError on every backend.
+            # An invalid compute type throws ArgumentError on every GPU backend.
             @test_throws ArgumentError NextLA.gemmEx_batched!(
                 'N', 'N', 1.0f0, Ad, Bd, 0.0f0, Cd2; compute_type=Int8)
         end

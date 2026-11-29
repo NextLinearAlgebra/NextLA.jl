@@ -2,8 +2,8 @@
 
 test_params(m = "rows of A", n = "columns of A", ib = "inner block size")   # the number options it takes (--params)
 
-# LAPACK dqrt01's ratios ‖A - QR‖₁/(m ‖A‖₁ eps) and ‖I - QᴴQ‖₁/(m eps), Q formed exactly from the blocks.
-# wide = Float64 for big tiles, where BigFloat is too slow (LAPACK's own ratios are in working precision).
+# LAPACK dqrt01's ratios ‖A - QR‖₁/(m ‖A‖₁ eps) and ‖I - QᴴQ‖₁/(m eps), Q formed from the blocks in BigFloat,
+# or in Float64 (wide = Float64) for big tiles, where BigFloat is too slow.
 function _geqrt_ratios(F, Tm, A0, ib; wide = big)
     m, n = size(A0)
     k = min(m, n)
@@ -27,7 +27,7 @@ for (backend_name, ArrayType, synchronize) in available_backends()
         # Tall, wide, square and odd shapes, block sizes 1 to larger than the matrix.
         @testset "$T, ib=$ib" for T in backend_types(ArrayType, (Float16, TEST_TYPES...)), ib in test_values(:ib, (1, 3, 8, 32, 64))
             for (m, n) in test_cases((:m, :n), ((1, 1), (5, 1), (1, 5), (20, 15), (15, 20), (33, 33), (64, 32), (32, 64), (100, 37)))
-                T === Float16 && backend_name != "CPU" && n > min(ib, m) && continue   # these reach larfb!, below
+                T === Float16 && backend_name != "CPU" && n > min(ib, m) && continue   # more than one block reaches larfb! (B36, pinned below)
                 k = min(m, n)
                 A0 = randn(T, m, n)
                 Ad, Td = ArrayType(copy(A0)), ArrayType(zeros(T, ib, k))
@@ -39,13 +39,13 @@ for (backend_name, ArrayType, synchronize) in available_backends()
             end
         end
 
-        # Float16 with more than one block on a GPU: larfb! falls back to scalar indexing (source issue B36).
+        # Float16 with more than one block on a GPU: larfb! falls back to scalar indexing (B36).
         backend_name == "CPU" || @testset "Float16, more than one block" begin
             @test_broken (NextLA.geqrt!(20, 15, 3, ArrayType(randn(Float16, 20, 15)), ArrayType(zeros(Float16, 3, 15)),
                                         ArrayType(zeros(Float16, 15)), ArrayType(zeros(Float16, 45))); true)
         end
 
-        # Tiles of the size tiled QR uses (nb = 256, ib = 32) and multiples of it; Float16 on a GPU fails (B36, above).
+        # Tiles of the size tiled QR uses (nb = 256, ib = 32) and its multiples; Float16 on a GPU is skipped (B36).
         @testset "tile m=$m, n=$n, ib=$ib, $T" for T in backend_types(ArrayType, (Float16, Float32, Float64)),
                 (m, n, ib) in test_cases((:m, :n, :ib), ((256, 256, 32), (512, 512, 32), (1024, 1024, 32)))
             T === Float16 && backend_name != "CPU" && continue

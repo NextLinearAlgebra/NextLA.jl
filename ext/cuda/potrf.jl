@@ -1,5 +1,6 @@
 function NextLA.potrf_batched!(uplo::Char,
                               Av::AbstractVector{<:CUDA.StridedCuMatrix{T}}) where {T}
+    uplo = uppercase(uplo)   # flags in either case, as BLAS and LAPACK take them
     isempty(Av) && return Av, Cint[]   # an empty batch: nothing to factor
     # Members of different sizes: one factorization each (the batched call reads Av[1]'s size).
     T <: Union{Float32, Float64, ComplexF32, ComplexF64} && !all(A -> size(A) == size(first(Av)), Av) &&
@@ -19,11 +20,14 @@ end
 
 function NextLA.potrf_batched!(uplo::Char,
                                A::CUDA.StridedCuArray{T,3}) where {T}
+    uplo = uppercase(uplo)   # flags in either case, as BLAS and LAPACK take them
     Av = [@view A[:, :, bid] for bid in axes(A, 3)]
-    return NextLA.potrf_batched!(uplo, Av)
+    _, info = NextLA.potrf_batched!(uplo, Av)   # the slices are views of A, so A holds the factors
+    return A, info                              # (A, status), as the CPU and AMDGPU methods and the docstring
 end
 
 function NextLA.potrf!(uplo::Char, A::CUDA.StridedCuMatrix{T}) where {T<:Union{Float32,Float64,ComplexF32,ComplexF64}}
+    uplo = uppercase(uplo)   # flags in either case, as BLAS and LAPACK take them
     NextLA._potrf_dims(uplo, A)
     if _rowstrided(A)
         Ac = copy(A)

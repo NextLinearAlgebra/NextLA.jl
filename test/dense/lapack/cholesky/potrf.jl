@@ -3,7 +3,8 @@
 test_params(n = "order of A")   # the number options it takes (--params)
 
 _potrf_spd(T, n) = (R = rand(T, n, n) .- T(0.5); S = R * R' + T(n) * I; (S + S') / 2)
-_potrf_spd16(T, n) = T === Float16 ? Float16.(_potrf_spd(Float32, n)) : _potrf_spd(T, n)   # Float16 built in Float32 (Float16 matmul is slow)
+# Float16 built in Float32 and rounded (Float16 matmul is slow).
+_potrf_spd16(T, n) = T === Float16 ? Float16.(_potrf_spd(Float32, n)) : _potrf_spd(T, n)
 
 for (backend_name, ArrayType, synchronize) in available_backends()
     @testset "POTRF [$backend_name]" begin
@@ -86,6 +87,15 @@ for (backend_name, ArrayType, synchronize) in available_backends()
             NextLA.potrf!(a)
             NextLA.potrf!('L', b)
             @test Array(a) == Array(b)
+        end
+
+        # uplo in either case, as LAPACK takes it.
+        has_device_potrf(backend_name) && @testset "lowercase uplo, $T, uplo=$uplo" for T in backend_types(ArrayType, (Float16, Float32)), uplo in test_flags(:uplo, ('L', 'U'))
+            A0 = T.(_potrf_spd(Float32, 16))
+            a, b = ArrayType(copy(A0)), ArrayType(copy(A0))
+            NextLA.potrf!(uplo, a)
+            NextLA.potrf!(lowercase(uplo), b)
+            @test Array(b) == Array(a)
         end
 
         @testset "dispatches to its own backend" begin

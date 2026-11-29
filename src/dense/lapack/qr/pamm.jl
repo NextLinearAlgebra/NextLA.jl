@@ -57,6 +57,7 @@ true
 ```
 """
 function pamm!(op::Char, side::Char, storev::Char, direct::Char, m::Integer, n::Integer, k::Integer, l::Integer, A1::AbstractMatrix{T}, A2::AbstractMatrix{T}, V::AbstractMatrix{T}, W::AbstractMatrix{T}) where {T}
+    op, side, storev, direct = uppercase(op), uppercase(side), uppercase(storev), uppercase(direct)   # flags in either case, as BLAS and LAPACK take them
     # Input validation with descriptive error messages
     if op ∉ ('W', 'A')
         throw(ArgumentError("op must be 'W' or 'A', got '$op'"))

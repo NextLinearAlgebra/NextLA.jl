@@ -145,6 +145,12 @@ cpu_wanted() && @testset "TriMixedPrec [CPU]" begin
         @test_throws ArgumentError TriMixedPrec(rand(4, 4), 'X'; precisions=DataType[Float64])
     end
 
+    @testset "uplo in either case, uplo=$uplo" for uplo in test_flags(:uplo, ('L', 'U'))
+        A = rand(8, 8); A = A + A'
+        a, b = TriMixedPrec(A, uplo; precisions=DataType[Float32, Float64]), TriMixedPrec(A, lowercase(uplo); precisions=DataType[Float32, Float64])
+        @test b.uplo == uplo && reconstruct_matrix(b) == reconstruct_matrix(a)
+    end
+
     @testset "out-of-bounds indexing throws" begin
         @test_throws BoundsError TriMixedPrec(rand(4, 4), 'L'; precisions=DataType[Float64])[1, 0]
     end

@@ -50,6 +50,7 @@ This is a core computational routine for applying orthogonal transformations
 from QR factorizations. It is typically called by higher-level interfaces.
 """
 function unmqr!(side::Char, trans::Char, m::Integer, n::Integer, k::Integer, ib::Integer, A::AbstractMatrix{T}, lda::Integer, T_matrix::AbstractMatrix{T}, C::AbstractMatrix{T}, work::AbstractMatrix{T}) where {T}
+    side, trans = uppercase(side), uppercase(trans)   # flags in either case, as BLAS and LAPACK take them
     # Input validation with descriptive error messages
     if side != 'L' && side != 'R'
         throw(ArgumentError("side must be 'L' or 'R', got '$side'"))
@@ -199,6 +200,7 @@ true
 """
 function unmqr!(side::Char, trans::Char, A::AbstractMatrix{T}, T_matrix::AbstractMatrix{T}, 
                C::AbstractMatrix{T}) where {T}
+    side, trans = uppercase(side), uppercase(trans)   # flags in either case, as BLAS and LAPACK take them
     m, n = size(C)
     ib, k = size(T_matrix)
 

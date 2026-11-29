@@ -2,7 +2,7 @@
 
 test_params(m = "rows of C", n = "columns of C")   # the number options it takes (--params)
 
-# Largest |C - exact| / (gauge eps (k + 2)) per element: the dot-product bound γ_k with a margin.
+# Largest per-element |C - exact| / (gauge eps (k + 2)): the dot-product bound γ_k with a margin, exact in BigFloat.
 function _larf_ratio(C, side, v, τ, C0)
     Vb, Cb, t = big.(v), big.(C0), big(τ)
     k = length(v)
@@ -16,7 +16,8 @@ end
 for (backend_name, ArrayType, synchronize) in available_backends()
     @testset "LARF [$backend_name]" begin
         # Both sides, square and rectangular, v with stride 1 and 2.
-        @testset "$T, side=$side, incv=$incv" for T in backend_types(ArrayType, (Float16, TEST_TYPES...)), side in test_flags(:side, ('L', 'R')), incv in (1, 2)
+        @testset "$T, side=$side, incv=$incv" for T in backend_types(ArrayType, (Float16, TEST_TYPES...)),
+                side in test_flags(:side, ('L', 'R')), incv in (1, 2)
             for (m, n) in test_cases((:m, :n), ((1, 1), (5, 4), (4, 5), (33, 20), (100, 7)))
                 k = side == 'L' ? m : n
                 vfull = randn(T, 1 + (k - 1) * incv)
@@ -31,7 +32,7 @@ for (backend_name, ArrayType, synchronize) in available_backends()
         @testset "τ = 0 leaves C unchanged, $T" for T in backend_types(ArrayType, (Float16, TEST_TYPES...))
             C0 = randn(T, 6, 5)
             Cd = ArrayType(copy(C0))
-            @test NextLA.larf!('L', 6, 5, ArrayType(randn(T, 6)), 1, zero(T), Cd, ArrayType(zeros(T, 5))) === Cd   # C is returned on every path
+            @test NextLA.larf!('L', 6, 5, ArrayType(randn(T, 6)), 1, zero(T), Cd, ArrayType(zeros(T, 5))) === Cd   # C is returned also for τ = 0
             @test Array(Cd) == C0
         end
 
@@ -67,6 +68,21 @@ for (backend_name, ArrayType, synchronize) in available_backends()
             @test_throws ArgumentError NextLA.larf!('X', ArrayType(randn(T, 3)), 1, T(0.5), ArrayType(randn(T, 3, 2)))
             @test_throws ArgumentError NextLA.larf!('L', ArrayType(randn(T, 4)), 1, T(0.5), ArrayType(randn(T, 3, 2)))
             @test_throws ArgumentError NextLA.larf!('R', ArrayType(randn(T, 3)), 1, T(0.5), ArrayType(randn(T, 3, 2)))
+        end
+
+        @testset "lowercase flags give the same result; the long form refuses a bad side" begin
+            T = supports_float64(ArrayType) ? Float64 : Float32
+            C0 = randn(T, 10, 8)
+            for side in test_flags(:side, ('L', 'R'))
+                v, τ, w = ArrayType(randn(T, side == 'L' ? 10 : 8)), randn(T), ArrayType(zeros(T, side == 'L' ? 8 : 10))
+                a, b, c, d = (ArrayType(copy(C0)) for _ in 1:4)
+                NextLA.larf!(side, 10, 8, v, 1, τ, a, w)
+                NextLA.larf!(lowercase(side), 10, 8, v, 1, τ, b, w)
+                NextLA.larf!(side, v, 1, τ, c)
+                NextLA.larf!(lowercase(side), v, 1, τ, d)
+                @test Array(b) == Array(a) && Array(d) == Array(c)
+            end
+            @test_throws "Invalid side parameter" NextLA.larf!('X', 10, 8, ArrayType(randn(T, 10)), 1, T(0.5), ArrayType(copy(C0)), ArrayType(zeros(T, 8)))
         end
     end
 end

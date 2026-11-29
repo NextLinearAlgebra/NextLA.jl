@@ -325,7 +325,7 @@ function unified_rec(func::Char, side::Char, uplo::Char, A::AbstractMatrix{T}, n
             if func == 'S'
                 _rec_solve_update!(B2, B1, A12)  # B2 := B2 - B1 * A12
             else
-                _rec_mult_update!(B2, A21, B1)  # B2 := B2 + A21 * B1
+                _rec_mult_update!(B2, A21, B1)  # B1 := B1 + B2 * A21
             end
         end
         
@@ -345,7 +345,7 @@ function unified_rec(func::Char, side::Char, uplo::Char, A::AbstractMatrix{T}, n
             if func == 'S'
                 _rec_solve_update!(B1, B2, A21)  # B1 := B1 - B2 * A21
             else
-                _rec_mult_update!(B1, A12, B2)  # B1 := B1 + A12 * B2
+                _rec_mult_update!(B1, A12, B2)  # B2 := B2 + B1 * A12
             end
         end
         

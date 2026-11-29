@@ -11,8 +11,8 @@
 # ext/{cuda,amdgpu,oneapi,metal}/potrf.jl beside the batched wrappers already
 # there. See KNOWN_ISSUES.md.
 #
-# potrf_batched! (src/dense/lapack/cholesky/potrf_batched.jl) is the batch entry point; TLR
-# is its only caller.
+# potrf_batched! (src/dense/lapack/cholesky/potrf_batched.jl) is the batch entry point, for
+# many independent matrices; nothing inside the library calls it.
 #
 # potrf_kernel.jl and recpotrf.jl are Vicki's, ported off CUDA. Her
 # SymmMixedPrec method is not here: mixed precision owns its own tree under

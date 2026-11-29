@@ -1,7 +1,8 @@
-# gerc! (src/dense/blas/gerc.jl): A = A + α x yᴴ for Float16 and the four types, checked per element (B13 untested).
+# gerc! (src/dense/blas/gerc.jl): A = A + α x yᴴ for Float16 and the four types, checked per element.
 
 test_params(m = "rows of A", n = "columns of A")   # the number options it takes (--params)
 
+# Per-element error bound of A + α x yᴴ against a BigFloat reference.
 _gerc_bound(::Type{T}) where {T} = (T <: Complex ? 8 : 4) * eps(real(T)) / 2
 
 function _gerc_ok(A_computed, A0, α, x0, y0)

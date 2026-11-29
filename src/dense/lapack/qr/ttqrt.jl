@@ -54,10 +54,9 @@
         end
 
         if i > 1
-            mj = min(r - 1, m)  # effective rows for triangular A2 (pemv uses min(j-1, m))
             for p in 1:i-1
                 acc = zero0
-                for q in 1:mj
+                for q in 1:min(ii + p - 1, m)   # column ii+p-1 of V only down to its diagonal (PLASMA core_zpemv's trapezoid)
                     acc += Complex(real(@inbounds A2[q, ii+p-1]), -imag(@inbounds A2[q, ii+p-1])) * @inbounds A2[q, r]
                 end
                 @inbounds T_matrix[p, r] = (-tau_val) * acc

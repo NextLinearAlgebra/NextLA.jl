@@ -1,4 +1,4 @@
-# src/mxp/core/blocks.jl: argument checks and storing blocks with their scale. Helpers: test/setup/mxp.jl.
+# The block helpers (src/mxp/core/blocks.jl): argument checks and storing blocks with their scale. Helpers: test/setup/mxp.jl.
 
 cpu_wanted() && @testset "block helpers [CPU]" begin
     @testset "leaves narrower than Float32 are refused, $S input" for S in test_types((Float64,))
@@ -23,12 +23,6 @@ cpu_wanted() && @testset "block helpers [CPU]" begin
         @test_throws "must be finite" make(S[1 0; Inf 1], DataType[Float64])
         # Float64 input too large for a block with a Float32 scale (here the Float32 leaf refuses it).
         @test_throws "too large for Float32 storage" make(fill(1.0e300, 4, 4), DataType[Float16, Float32])
-    end
-
-    # Complex input is not supported yet; this becomes @test when it is.
-    @testset "a complex matrix round-trips, FullMixedPrec, ComplexF64" begin
-        A = rand(ComplexF64, 4, 4)
-        @test_broken (try reconstruct_matrix(FullMixedPrec(A; precisions=DataType[Float16, Float64])) ≈ A catch; false end)
     end
 
     # The precisions are used in the order given (as adaptive_precisions returns them); a narrow leaf is refused.
@@ -128,6 +122,15 @@ cpu_wanted() && @testset "block helpers [CPU]" begin
         @test Float32.(blk) .* s ≈ fill(4f6, 2, 2) rtol=2mxp_u(Float16)
     end
 
+    # The in-place Float16 update (Float16 operands) gives the bits and the scale of the Float32-copy update.
+    @testset "in-place Float16 update equals the Float32 copy" begin
+        X, Y, B0 = Float16.(mxp_rand(Float32, 8, 5)), Float16.(mxp_rand(Float32, 5, 8)), Float16.(mxp_rand(Float32, 8, 8))
+        upd = P -> NextLA._gemm_dispatch!(0.7f0, X, Y, 0.5f0, P)
+        b1, b2 = copy(B0), copy(B0)
+        @test MixedPrecision._update_offdiag!(upd, b1, 1f0, X, Y) == MixedPrecision._update_mixedprec_offdiag_block!(upd, b2, 1f0)
+        @test b1 == b2
+    end
+
     # The update runs in Float32, so a result past floatmax(Float32) gives Inf even with a Float64 leaf (review G2, as B10/B49).
     @testset "an off-diagonal update past floatmax(Float32), $P" for P in (DataType[Float16, Float64],)
         M = FullMixedPrec(ones(8, 8); precisions=P)
@@ -143,6 +146,12 @@ cpu_wanted() && @testset "block helpers [CPU]" begin
         blk = fill(T(1), 2, 2)
         @test MixedPrecision._solve_mixedprec_offdiag_block!(W -> (W[1, 1] = x), blk, 2f0, Float64) == 2f0
         @test isequal(blk[1, 1], T(x)) && blk[2, 2] == 1
+    end
+
+    # B46: complex input is not supported yet; this becomes @test when it is.
+    @testset "a complex matrix round-trips, FullMixedPrec, ComplexF64" begin
+        A = rand(ComplexF64, 4, 4)
+        @test_broken (try reconstruct_matrix(FullMixedPrec(A; precisions=DataType[Float16, Float64])) ≈ A catch; false end)
     end
 end
 
@@ -170,7 +179,7 @@ end
         @test Array(same) == fill(2f0, 2, 2)
     end
 
-    # A Float64 base type: the solve works on a Float64 copy on the device.
+    # With a Float64 base: refused, and the block is left as it was.
     supports_float64(AT) && @testset "a solve past what the scale can carry throws" begin
         blk = AT(fill(1f0, 2, 2))
         @test_throws "past what Float32 storage" MixedPrecision._solve_mixedprec_offdiag_block!(W -> (W .*= 1e80), blk, 1f0, Float64)

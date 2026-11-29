@@ -19,8 +19,9 @@ end
 
 for (backend_name, ArrayType, synchronize) in available_backends()
     @testset "GEQR2 [$backend_name]" begin
-        # Tall, wide and square, entries in [0, 1) or Gaussian, scaled (Float16 too: its squares are summed in Float32, B37).
-        @testset "$T, $gen, scale=$sc" for T in backend_types(ArrayType, (Float16, TEST_TYPES...)), gen in (rand, randn), sc in (T === Float16 ? (1, 1e-4, 2e2) : (1, 1e-3, 1e2))
+        # Tall, wide and square; uniform or Gaussian entries at three scales (Float16 norms are summed in Float32, B37).
+        @testset "$T, $gen, scale=$sc" for T in backend_types(ArrayType, (Float16, TEST_TYPES...)), gen in (rand, randn),
+                sc in (T === Float16 ? (1, 1e-4, 2e2) : (1, 1e-3, 1e2))
             for (m, n) in test_cases((:m, :n), ((1, 1), (1, 5), (5, 1), (10, 8), (8, 10), (33, 33), (100, 33), (33, 100)))
                 A0 = T(sc) .* gen(T, m, n)
                 Ad, tau = ArrayType(copy(A0)), ArrayType(zeros(T, min(m, n)))
@@ -80,7 +81,7 @@ for (backend_name, ArrayType, synchronize) in available_backends()
     end
 end
 
-# R, the reflectors and τ within 2 max(m, n) eps of LAPACK's geqrf (m > n; m <= n differs: B37).
+# R, the reflectors and τ within 2 max(m, n) eps of LAPACK's geqrf (m > n only; m ≤ n differs: B37).
 cpu_wanted() && @testset "GEQR2 against LAPACK, $T, m=$m, n=$n" for T in test_types(TEST_TYPES), (m, n) in test_cases((:m, :n), ((5, 1), (10, 8), (34, 33), (100, 33));
         valid = (m, n) -> m > n || "this comparison takes m > n (m ≤ n differs from LAPACK: B37)")
     A0 = randn(T, m, n)

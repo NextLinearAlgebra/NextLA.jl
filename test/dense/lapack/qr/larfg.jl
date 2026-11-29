@@ -15,7 +15,7 @@ end
 
 for (backend_name, ArrayType, synchronize) in available_backends()
     @testset "LARFG [$backend_name]" begin
-        # Unit-scale entries for every type, scaled ones (Float16 squares are summed in Float32, B33).
+        # Every type at three scales (Float16 squares are summed in Float32, B33).
         @testset "$T, n=$n, scale=$sc" for T in backend_types(ArrayType, (Float16, TEST_TYPES...)), n in test_values(:n, (2, 3, 7, 33, 100)),
                 sc in (T === Float16 ? (1, 1e-4, 2e2) : (1, 1e-3, 1e2))
             α, x0 = T(sc) * randn(T), T(sc) .* randn(T, n - 1)
@@ -27,7 +27,7 @@ for (backend_name, ArrayType, synchronize) in available_backends()
             @test ok
         end
 
-        # x = 0: no reflection for real α; complex α still needs one (τ ≠ 0, β = -|α|).
+        # x = 0: no reflection for real α; a complex α still needs one (τ ≠ 0, β = -|α|).
         @testset "x = 0, $T" for T in backend_types(ArrayType, (Float16, TEST_TYPES...))
             @test NextLA.larfg!(3, T(5), ArrayType(zeros(T, 2)), 1, zero(T)) == (T(5), zero(T))
             if T <: Complex

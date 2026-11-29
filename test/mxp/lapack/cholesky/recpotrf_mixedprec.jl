@@ -1,4 +1,4 @@
-# potrf_recursive! over a SymmMixedPrec container (src/mxp/lapack/cholesky/recpotrf_mixedprec.jl).
+# potrf_recursive! over a SymmMixedPrec container (src/mxp/lapack/cholesky/recpotrf_mixedprec.jl). Helpers: test/setup/mxp.jl.
 
 test_params(n = "order of A", block = "block size of the leaf Cholesky")   # the number options it takes (--params)
 
@@ -6,6 +6,7 @@ const MXP_POTRF_PRECISIONS = (DataType[Float32], DataType[Float32, Float32], Dat
                               DataType[Float16, Float32, Float64],
                               DataType[Float16, Float16, Float32, Float64])
 
+# The dense factor of a factored container: its uplo triangle, zeros in the other.
 _mxp_factor(A) = reconstruct_matrix(TriMixedPrec(A))
 
 # A signed SPD matrix: R*R' + n*I with R of random signs.
@@ -70,42 +71,6 @@ function _mxp_potrf_more(name, AT)
         A = SymmMixedPrec(mxp_on(AT, copy(A0)), uplo; precisions=DataType[Float16, Float32])
         potrf_recursive!(A, 8)
         @test mxp_chol_backward_error(_mxp_factor(mxp_host(A)), Float64.(A0), uplo) <= mxp_tol(Float16, n)
-    end
-
-    # A matrix that is not positive definite throws PosDefException, from a small leaf or the dense recursion.
-    @testset "a matrix that is not positive definite throws, uplo=$uplo, block_size=$bs" for uplo in test_flags(:uplo, ('L', 'U')),
-            bs in (2, 4096)
-        P = _mxp_potrf_list(AT, DataType[Float32, Float64])
-        A = SymmMixedPrec(mxp_on(AT, -Matrix{P[end]}(I, 8, 8)), uplo; precisions=P)
-        @test_throws PosDefException potrf_recursive!(A, bs)
-    end
-
-    # A leaf of A22 that is not positive definite throws; its info counts in the whole matrix.
-    @testset "not positive definite further down throws, uplo=$uplo, block_size=$bs" for uplo in test_flags(:uplo, ('L', 'U')),
-            bs in (2, 4096)
-        S = Matrix(1.0f0I, 16, 16)
-        S[16, 16] = -1
-        P = _mxp_potrf_list(AT, DataType[Float16, Float32, Float64])   # a fixed list: --types chooses input types, not lists
-        @test_throws PosDefException potrf_recursive!(SymmMixedPrec(mxp_on(AT, S), uplo; precisions=P), bs)
-        e = try potrf_recursive!(SymmMixedPrec(mxp_on(AT, S), uplo; precisions=P), bs) catch err; err end
-        @test e.info == 16
-    end
-
-    # A Schur complement that is not positive definite ([I 2I; 2I I]) throws at its first row, info 9.
-    @testset "a Schur complement that is not positive definite throws, uplo=$uplo" for uplo in test_flags(:uplo, ('L', 'U'))
-        P = _mxp_potrf_list(AT, DataType[Float32, Float64])
-        S = kron(P[end][1 2; 2 1], Matrix{P[end]}(I, 8, 8))
-        @test_throws PosDefException potrf_recursive!(SymmMixedPrec(mxp_on(AT, S), uplo; precisions=P), 2)
-        e = try potrf_recursive!(SymmMixedPrec(mxp_on(AT, S), uplo; precisions=P), 2) catch err; err end
-        @test e.info == 9
-    end
-
-    # A scaled leaf below the top level throws, after A11 is factored and A22 updated.
-    supports_float64(AT) && @testset "a leaf of A22 stored with a scale factor throws, uplo=$uplo" for uplo in test_flags(:uplo, ('L', 'U'))
-        D = Diagonal([fill(1.0, 4); fill(1.0e20, 4)])
-        A = SymmMixedPrec(mxp_on(AT, D * mxp_spd(Float64, 8) * D), uplo; precisions=DataType[Float32, Float32])
-        @test A.A22.Base_scale != 1
-        @test_throws ArgumentError potrf_recursive!(A, 2)
     end
 
     # Condition numbers 1e3 and 1e4 with Float16 off-diagonal blocks: the backward error still meets the bound.
@@ -174,6 +139,42 @@ function _mxp_potrf_more(name, AT)
         catch e
             e isa PosDefException
         end)
+    end
+
+    # A matrix that is not positive definite throws PosDefException, from a small leaf or the dense recursion.
+    @testset "a matrix that is not positive definite throws, uplo=$uplo, block_size=$bs" for uplo in test_flags(:uplo, ('L', 'U')),
+            bs in (2, 4096)
+        P = _mxp_potrf_list(AT, DataType[Float32, Float64])
+        A = SymmMixedPrec(mxp_on(AT, -Matrix{P[end]}(I, 8, 8)), uplo; precisions=P)
+        @test_throws PosDefException potrf_recursive!(A, bs)
+    end
+
+    # A leaf of A22 that is not positive definite throws; its info counts in the whole matrix.
+    @testset "not positive definite further down throws, uplo=$uplo, block_size=$bs" for uplo in test_flags(:uplo, ('L', 'U')),
+            bs in (2, 4096)
+        S = Matrix(1.0f0I, 16, 16)
+        S[16, 16] = -1
+        P = _mxp_potrf_list(AT, DataType[Float16, Float32, Float64])
+        @test_throws PosDefException potrf_recursive!(SymmMixedPrec(mxp_on(AT, S), uplo; precisions=P), bs)
+        e = try potrf_recursive!(SymmMixedPrec(mxp_on(AT, S), uplo; precisions=P), bs) catch err; err end
+        @test e.info == 16
+    end
+
+    # A Schur complement that is not positive definite ([I 2I; 2I I]) throws at its first row, info 9.
+    @testset "a Schur complement that is not positive definite throws, uplo=$uplo" for uplo in test_flags(:uplo, ('L', 'U'))
+        P = _mxp_potrf_list(AT, DataType[Float32, Float64])
+        S = kron(P[end][1 2; 2 1], Matrix{P[end]}(I, 8, 8))
+        @test_throws PosDefException potrf_recursive!(SymmMixedPrec(mxp_on(AT, S), uplo; precisions=P), 2)
+        e = try potrf_recursive!(SymmMixedPrec(mxp_on(AT, S), uplo; precisions=P), 2) catch err; err end
+        @test e.info == 9
+    end
+
+    # A scaled leaf below the top level throws, after A11 is factored and A22 updated.
+    supports_float64(AT) && @testset "a leaf of A22 stored with a scale factor throws, uplo=$uplo" for uplo in test_flags(:uplo, ('L', 'U'))
+        D = Diagonal([fill(1.0, 4); fill(1.0e20, 4)])
+        A = SymmMixedPrec(mxp_on(AT, D * mxp_spd(Float64, 8) * D), uplo; precisions=DataType[Float32, Float32])
+        @test A.A22.Base_scale != 1
+        @test_throws ArgumentError potrf_recursive!(A, 2)
     end
 
     # Source issue B9: tiny values in Float16 blocks are never scaled up, so the factor is wrong with no exception.

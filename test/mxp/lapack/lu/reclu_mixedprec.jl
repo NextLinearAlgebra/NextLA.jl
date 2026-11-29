@@ -1,4 +1,4 @@
-# lu_recursive! over a FullMixedPrec matrix (src/mxp/lapack/lu/reclu_mixedprec.jl), by backward error.
+# lu_recursive! over a FullMixedPrec matrix (src/mxp/lapack/lu/reclu_mixedprec.jl), by backward error. Helpers: test/setup/mxp.jl.
 
 test_params(n = "order of A", block = "block size of the leaf LU")   # the number options it takes (--params)
 
@@ -29,8 +29,7 @@ function lu_solve_residual(M, A0, B, AT)
 end
 
 @testset "RECLU mixed precision [$name]" for (name, AT, _) in MXP_BACKENDS
-    # SPD as well: on diagdom input a missing trailing update still passes the Float16 bound.
-    # Without Float64 on the device, Float32 stands in for it in the lists.
+    # SPD too (on diagdom input a missing trailing update passes the Float16 bound); Float32 stands in for Float64 on a device without it.
     @testset "$kind $S input, precisions=$P, n=$n, block_size=$bs" for P in map(P -> supports_float64(AT) ? P : replace(P, Float64 => Float32),
                                                                                  test_precisions(MXP_LU_PRECISIONS)),
             S in backend_types(AT, (Float16, Float32, Float64)), kind in ("diagdom", "spd"),
@@ -57,8 +56,7 @@ end
         @test mxp_lu_backward_error(reconstruct_matrix(A), Float64.(A0)) <= mxp_tol(Float16, n)
     end
 
-    # cond(A) above 1/u(Float16) (about 2e3): Float16 off-diagonal blocks still give a small backward error.
-    # No Float16 input: rounding A to Float16 moves its eigenvalues by more than the smallest.
+    # cond(A) above 1/u(Float16) still gives a small backward error; no Float16 input (rounding A to Float16 shifts eigenvalues by more than the smallest).
     @testset "SPD with cond $c, $S input, precisions=$P, n=$n" for c in (1e4, 1e6), P in test_precisions(filter(P -> Float16 in P, MXP_LU_PRECISIONS)),
             S in backend_types(AT, (Float32,)), n in test_values(:n, (64,); valid = n -> n >= 2 || "a condition number needs n >= 2")
         supports_float64(AT) || Float64 ∉ P || continue
@@ -121,8 +119,7 @@ end
         @test mxp_lu_backward_error(reconstruct_matrix(A), Float64.(A0)) <= mxp_tol(Float16, 64)
     end
 
-    # Above RECLU_PARALLEL_THRESHOLD (512) the default is parallel; from n = 1600 A11 and A22 split in parallel too.
-    # Big sizes and multiples: 800, 1600, 3200.
+    # Big sizes and multiples (800, 1600, 3200); above 512 rows the default is parallel, from n = 1600 inside A11 and A22 too.
     @testset "n=$n, default arguments, precisions=$P" for (n, P) in test_cases((:n, nothing), ((520, DataType[Float16, Float32]),
             (800, DataType[Float16, Float16, Float32]), (1600, DataType[Float16, Float16, Float32]), (3200, DataType[Float16, Float16, Float32])))
         A0 = lu_spd(Float32, n)
@@ -131,7 +128,17 @@ end
         @test mxp_lu_backward_error(reconstruct_matrix(A), Float64.(A0)) <= mxp_tol(Float16, n)
     end
 
-    # parallel=false and parallel=true give the same bits (the off-diagonal solves write disjoint blocks).
+    # Inside the LU's TF32 scope the parallel trailing recgemm! (Float32 blocks in A22) keeps TF32 in its tasks.
+    name == "CUDA" && @testset "TF32 in parallel tasks: parallel = sequential" begin
+        A0 = lu_spd(Float32, 2400)
+        P = DataType[Float16, Float32, Float32]
+        a, b = FullMixedPrec(AT(A0); precisions=P), FullMixedPrec(AT(A0); precisions=P)
+        lu_recursive!(a; parallel=true)
+        lu_recursive!(b; parallel=false)
+        @test Array(reconstruct_matrix(a)) == Array(reconstruct_matrix(b))
+    end
+
+    # The same bits either way: the two off-diagonal solves write disjoint blocks.
     @testset "parallel=false and parallel=true give the same factors" begin
         P = DataType[Float16, Float32, supports_float64(AT) ? Float64 : Float32]
         A0 = mxp_diagdom(P[end], 64)
@@ -192,6 +199,15 @@ end
 end
 
 cpu_wanted() && @testset "RECLU mixed precision, other entry points [CPU]" begin
+    # TF32 is opened only when the top-level off-diagonal blocks are narrower than Float32.
+    @testset "the TF32 scope follows the top-level blocks" begin
+        A = mxp_diagdom(Float64, 16)
+        @test MixedPrecision._top_narrow(FullMixedPrec(A; precisions=DataType[Float16, Float32]))
+        @test !MixedPrecision._top_narrow(FullMixedPrec(A; precisions=DataType[Float32, Float32]))
+        @test !MixedPrecision._top_narrow(FullMixedPrec(A; precisions=DataType[Float32, Float16, Float32]))
+        @test !MixedPrecision._top_narrow(FullMixedPrec(A; precisions=DataType[Float32]))
+    end
+
     @testset "the dense method still takes a dense matrix" begin
         @test lu_recursive!(mxp_rand(Float64, 4, 4) + 8I, 2) isa Matrix{Float64}
     end

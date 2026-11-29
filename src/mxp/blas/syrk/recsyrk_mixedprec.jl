@@ -8,8 +8,9 @@ Computes `C = alpha * A * transpose(A) + beta * C` in place on the stored triang
 of the `n × n` `SymmMixedPrec` `C`, where `A` is `n × k`. It walks `C`'s block tree: each
 off-diagonal block takes one GEMM, and each leaf the dense `recsyrk!`. A
 block stored with a scale factor `s` holds `C / s`, so its update uses `alpha / s`; an
-off-diagonal block with less range than `Float32` is updated in a `Float32` copy and stored
-back with its scale raised when the update took it past `floatmax` of its type. When the first
+off-diagonal block with less range than `Float32` is updated in a `Float32` copy (in place,
+still summed in `Float32`, when it and `A` are `Float16`) and stored back with its scale raised
+when the update took it past `floatmax` of its type. When the first
 diagonal block of the top level has more than `RECSYRK_PARALLEL_THRESHOLD` rows, the two
 diagonal halves run as concurrent tasks (`@async`), and a leaf follows the dense `recsyrk!` rule; the second half is never larger than the first and may be under the threshold.
 `A` with a row count other than `C`'s throws a `DimensionMismatch`.
@@ -44,9 +45,8 @@ function _recsyrk_mixed!(alpha::Number, A::AbstractMatrix, beta::Number, C::Symm
     n1 = size(C.A11, 1)
     A1, A2 = view(A, 1:n1, :), view(A, n1+1:size(A, 1), :)
     a = alpha / C.OffDiag_scale
-    C.OffDiag_scale = _update_mixedprec_offdiag_block!(C.OffDiag, C.OffDiag_scale) do P
-        C.uplo == 'L' ? _syrk_dispatch!(:GEMM, a, A2, A1, beta, P) : _syrk_dispatch!(:GEMM, a, A1, A2, beta, P)
-    end
+    X, Y = C.uplo == 'L' ? (A2, A1) : (A1, A2)
+    C.OffDiag_scale = _update_offdiag!(P -> _syrk_dispatch!(:GEMM, a, X, Y, beta, P), C.OffDiag, C.OffDiag_scale, X, Y)
 
     if parallel
         @sync begin

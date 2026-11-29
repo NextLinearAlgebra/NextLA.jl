@@ -26,6 +26,11 @@ when it is narrower; a result past `floatmax` of the block's type is stored with
 scale raised. A leaf stored with a scale factor throws `ArgumentError`, since one scale cannot
 hold both `L` and `U`.
 
+When the top-level off-diagonal blocks are stored narrower than `Float32`, the `Float32` GEMMs
+inside the factorization (leaves, solves and trailing updates) may run on TF32 tensor cores on
+CUDA: their inputs are rounded to a 10-bit fraction, as `Float16` storage already rounds, and the
+sums stay `Float32`.
+
 With `parallel`, the two off-diagonal solves of a level, which are independent, run as
 concurrent tasks (`@async`) at the top level and, below it, at each level with more than
 `RECLU_PARALLEL_THRESHOLD` rows; the trailing `recgemm!` uses its own threshold. `parallel =
@@ -52,6 +57,13 @@ true
 """
 function lu_recursive!(A::FullMixedPrec{T_Base}, block_size::Integer=LU_BLOCK_SIZE;
                        parallel::Bool=(size(A, 1) > RECLU_PARALLEL_THRESHOLD)) where {T_Base}
+    # When the top-level off-diagonal blocks (half the matrix) are narrower than Float32, the error is set by that
+    # storage, so the Float32 GEMMs may use TF32 (measured 2026-11-29: LU [F16, F16, F32] 1.33x at n = 16384,
+    # error unchanged). Otherwise they stay Float32.
+    return _with_tf32(() -> _lu_recursive_mixed!(A, block_size, parallel), _top_narrow(A))
+end
+
+function _lu_recursive_mixed!(A::FullMixedPrec{T_Base}, block_size::Integer, parallel::Bool) where {T_Base}
     if A.Base !== nothing
         isone(A.Base_scale) ||
             throw(ArgumentError("lu_recursive!: a leaf stored with a scale factor cannot hold both L and U; " *
@@ -60,7 +72,7 @@ function lu_recursive!(A::FullMixedPrec{T_Base}, block_size::Integer=LU_BLOCK_SI
         return A
     end
 
-    lu_recursive!(A.A11, block_size; parallel=parallel && size(A.A11, 1) > RECLU_PARALLEL_THRESHOLD)
+    _lu_recursive_mixed!(A.A11, block_size, parallel && size(A.A11, 1) > RECLU_PARALLEL_THRESHOLD)
     function solve12()
         A.A12_scale = _solve_mixedprec_offdiag_block!(A.A12, A.A12_scale, T_Base) do W
             unified_rectrxm!('L', 'L', 'N', 'U', one(T_Base), 'S', A.A11, W)
@@ -73,8 +85,9 @@ function lu_recursive!(A::FullMixedPrec{T_Base}, block_size::Integer=LU_BLOCK_SI
     end
     if parallel
         @sync begin
-            @async solve12()
-            @async solve21()
+            tf = _tf32_on()   # task storage is not inherited: each task opens the scope itself
+            @async _with_tf32(solve12, tf)
+            @async _with_tf32(solve21, tf)
         end
     else
         solve12()
@@ -83,7 +96,7 @@ function lu_recursive!(A::FullMixedPrec{T_Base}, block_size::Integer=LU_BLOCK_SI
     recgemm!(-(Float64(A.A21_scale) * Float64(A.A12_scale)), A.A21, A.A12, one(T_Base), A.A22;
              parallel=parallel && size(A.A22, 1) > RECGEMM_PARALLEL_THRESHOLD)
     _with_info_offset(size(A.A11, 1)) do
-        lu_recursive!(A.A22, block_size; parallel=parallel && size(A.A22, 1) > RECLU_PARALLEL_THRESHOLD)
+        _lu_recursive_mixed!(A.A22, block_size, parallel && size(A.A22, 1) > RECLU_PARALLEL_THRESHOLD)
     end
     return A
 end

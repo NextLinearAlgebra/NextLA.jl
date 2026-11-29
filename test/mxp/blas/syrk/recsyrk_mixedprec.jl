@@ -14,7 +14,7 @@ function _mxp_syrk_ok(C, alpha, A, beta, C0)
     Ad, C0d, a, b = Float64.(A), Float64.(C0), Float64(alpha), Float64(beta)
     G = abs(a) .* (abs.(Ad) * transpose(abs.(Ad)))
     ref = a .* (Ad * transpose(Ad)) .+ b .* C0d
-    uc = map(T -> mxp_u(T == Float16 ? Float32 : T), E)   # a Float16 block is updated in a Float32 copy
+    uc = map(T -> mxp_u(T == Float16 ? Float32 : T), E)   # a Float16 block's update sums in Float32 (in place or in a copy)
     bound = MXP_LAMBDA .* (mxp_u.(E) .* (G .+ abs(b) .* abs.(C0d)) .+ (size(A, 2) + 1) .* uc .* G)
     return all(abs.(Float64.(Array(reconstruct_matrix(C))) .- ref) .<= bound)
 end
@@ -23,11 +23,8 @@ end
 _mxp_syrk_leaves(C) = C.Base !== nothing ? [C.Base] : [_mxp_syrk_leaves(C.A11); _mxp_syrk_leaves(C.A22)]
 _mxp_syrk_other_zero(C) = all(L -> all(iszero, C.uplo == 'L' ? triu(L, 1) : tril(L, -1)), _mxp_syrk_leaves(C))
 
-# B50: Metal has no gemmEx!, which every Float16 A reaches here (src/dense/blas/syrk/recsyrk.jl:65, :97).
-_mxp_syrk_b50(name, TA) = name == "Metal" && TA == Float16
-
 # The main cases, on the CPU (AT = Array) and on each GPU, read through a host copy of the container.
-function _mxp_syrk_main(AT, name, ns)
+function _mxp_syrk_main(AT, ns)
     @testset "$S input, precisions=$P, uplo=$uplo, n=$n, k=$k, alpha=$alpha, beta=$beta" for P in test_precisions(MXP_SYRK_PRECISIONS),
             S in backend_types(AT, (Float16, Float32, Float64)), uplo in test_flags(:uplo, ('L', 'U')), n in test_values(:n, ns),
             k in test_values(:k, (1, 16)), (alpha, beta) in ((1.5, 0.5), (-0.7, -2.0))
@@ -35,10 +32,6 @@ function _mxp_syrk_main(AT, name, ns)
         n == 300 && P != DataType[Float32] && continue   # only a single leaf recurses inside the leaf at 300
         A, C0 = mxp_rand(S, n, k), mxp_spd(S, n)
         C = SymmMixedPrec(mxp_on(AT, copy(C0)), uplo; precisions=P)
-        if _mxp_syrk_b50(name, S)
-            @test_broken try recsyrk!(S(alpha), mxp_on(AT, A), S(beta), C) === C catch; false end
-            continue
-        end
         @test recsyrk!(S(alpha), mxp_on(AT, A), S(beta), C) === C
         H = mxp_host(C)
         @test _mxp_syrk_ok(H, S(alpha), A, S(beta), C0)
@@ -80,10 +73,6 @@ function _mxp_syrk_more(AT, name)
         A, C0 = TA.(mxp_rand(Float64, n, k)), mxp_spd(TC, n)
         P = DataType[Float16, Float16, Float32]
         C = SymmMixedPrec(mxp_on(AT, copy(C0)), uplo; precisions=P)
-        if _mxp_syrk_b50(name, TA)
-            @test_broken try recsyrk!(one(TC), mxp_on(AT, A), one(TC), C) === C catch; false end
-            continue
-        end
         recsyrk!(one(TC), mxp_on(AT, A), one(TC), C)
         ref = Float64.(A) * transpose(Float64.(A)) + C0
         @test _mxp_syrk_err(mxp_host(C), ref, uplo) <= mxp_tol(mxp_narrowest(vcat(P, TA)), k + 1)
@@ -94,10 +83,6 @@ function _mxp_syrk_more(AT, name)
             uplo in test_flags(:uplo, ('L', 'U'))
         C = SymmMixedPrec(mxp_on(AT, mxp_spd(TC, 8)), uplo; precisions=DataType[Float32])
         A = mxp_on(AT, TA.(mxp_rand(Float64, 8, 3)))
-        if _mxp_syrk_b50(name, TA)
-            @test_broken try recsyrk!(one(TC), A, one(TC), C) === C catch; false end
-            continue
-        end
         recsyrk!(one(TC), A, one(TC), C)
         L = Array(C.Base)
         @test all(iszero, uplo == 'L' ? triu(L, 1) : tril(L, -1))
@@ -131,10 +116,19 @@ function _mxp_syrk_more(AT, name)
         @test _mxp_syrk_err(mxp_host(C), -1e5 * Float64.(A) * transpose(Float64.(A)) + Float64.(C0), uplo) <= mxp_tol(Float16, 5)
     end
 
-    # An update past floatmax of the Float16 off-diagonal block raises its scale.
+    # A wider A takes the Float32 copy; an update past floatmax(Float16) raises the block's scale.
     @testset "an update that overflows a Float16 block raises its scale, uplo=$uplo" for uplo in test_flags(:uplo, ('L', 'U'))
         C = SymmMixedPrec(mxp_on(AT, zeros(TC, 4, 4)), uplo; precisions=DataType[Float16, Float32])
         A = fill(TC(1000), 4, 2)
+        recsyrk!(one(TC), mxp_on(AT, A), zero(TC), C)
+        @test C.OffDiag_scale > 1
+        @test _mxp_syrk_err(mxp_host(C), Float64.(A) * transpose(Float64.(A)), uplo) <= mxp_tol(Float16, 2)
+    end
+
+    # Float16 A takes the in-place update; an overflow there is undone and redone through the Float32 copy.
+    @testset "Float16 A overflowing a Float16 block raises its scale, uplo=$uplo" for uplo in test_flags(:uplo, ('L', 'U'))
+        C = SymmMixedPrec(mxp_on(AT, zeros(TC, 4, 4)), uplo; precisions=DataType[Float16, Float32])
+        A = fill(Float16(1000), 4, 2)
         recsyrk!(one(TC), mxp_on(AT, A), zero(TC), C)
         @test C.OffDiag_scale > 1
         @test _mxp_syrk_err(mxp_host(C), Float64.(A) * transpose(Float64.(A)), uplo) <= mxp_tol(Float16, 2)
@@ -228,7 +222,7 @@ function _mxp_syrk_more(AT, name)
 end
 
 cpu_wanted() && @testset "RECSYRK mixed precision [CPU]" begin
-    _mxp_syrk_main(Array, "CPU", (13, 32, 45, 64, 300))
+    _mxp_syrk_main(Array, (13, 32, 45, 64, 300))
 
     @testset "n=$n, k=$k, alpha=$alpha, beta=$beta, uplo=$uplo" for n in (1, 2), k in (1, 16), uplo in test_flags(:uplo, ('L', 'U')),
             (alpha, beta) in ((1.5, 0.5), (-0.7, -2.0))
@@ -310,6 +304,6 @@ end
 
 # On a GPU: the update runs on the device and is checked on the CPU through a host copy.
 @testset "RECSYRK mixed precision [$name]" for (name, AT, _) in filter(b -> b[1] != "CPU", MXP_BACKENDS)
-    _mxp_syrk_main(AT, name, (13, 45, 64, 300))
+    _mxp_syrk_main(AT, (13, 45, 64, 300))
     _mxp_syrk_more(AT, name)
 end

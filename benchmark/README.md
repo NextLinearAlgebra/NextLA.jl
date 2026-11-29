@@ -22,7 +22,7 @@ julia --project=benchmark -e 'using Pkg; Pkg.add("CUDA")'
 ## Running
 
 ```bash
-julia --project=benchmark benchmark/run.jl                         # every routine, on the GPU if CUDA works, else the CPU
+julia --project=benchmark benchmark/run.jl                         # every routine, on one device: the GPU if CUDA works, else the CPU
 julia --project=benchmark benchmark/run.jl gemm potrf              # some routines
 julia --project=benchmark benchmark/run.jl '!lu'                   # all but LU
 julia --project=benchmark benchmark/run.jl --list                  # what would run
@@ -30,6 +30,9 @@ julia --project=benchmark benchmark/run.jl potrf --backends=CUDA --n=4096,8192,1
 julia --project=benchmark benchmark/run.jl trsm --types=Float32 --mixed=F16/F32
 julia --project=benchmark benchmark/run.jl --backends=CPU --n=1024,2048 --leaf=512
 ```
+
+A run uses one device, never both: the GPU when CUDA.jl is installed and finds one, otherwise the
+CPU. `--backends=CPU` or `--backends=CUDA` chooses it; to compare the two, run twice.
 
 Run with one Julia thread (the default), as the docs page does. The BLAS library uses its own
 threads.
@@ -57,7 +60,7 @@ matrices are random and made well conditioned: `n` added to the diagonal (triang
 
 | Option | Meaning | Default |
 |---|---|---|
-| `--backends=` | `CPU` or `CUDA` | `CUDA` if CUDA.jl is installed and works, else `CPU` |
+| `--backends=` | `CPU` or `CUDA`, one per run | `CUDA` if CUDA.jl is installed and works, else `CPU` |
 | `--types=` | dense lines: `Float64`, `Float32`, `Float16` (`Float16` inputs with `Float32` accumulation, `gemm` and `syrk` only) | all three |
 | `--mixed=` | container lines: `F32/F64`, `F16/F64`, `F16/F32`, or `none` | all three |
 | `--n=` | sizes | `4096,8192,16384,32768` (CUDA), `2048,4096,8192,16384` (CPU) |
@@ -75,8 +78,9 @@ matrices are random and made well conditioned: `n` added to the diagonal (triang
 ## How each point is timed
 
 - The inputs, and any mixed-precision container, are rebuilt before every call, outside the timer.
-- The time is the fastest of at least 2 calls (at most `--reps`), with the device synchronized, so a
-  first call that compiles never stands alone.
+- The time is the fastest of at least 2 calls, with the device synchronized, so a first call that
+  compiles never stands alone. More calls are made, up to `--reps`, only while they are short: the
+  timing stops once a call takes more than 0.3 s or the calls add up to 1 s.
 - Every size runs, however long it takes. `Float64` is slow on some GPUs (about 400 GFLOP/s on a GB10),
   so a full run with `Float64` up to `n = 32768` takes hours there; `--n`, `--types` or `--tmax`
   make it shorter.
@@ -97,8 +101,8 @@ matrices are random and made well conditioned: `n` added to the diagonal (triang
 
 The run prints each point as it goes, then a GFLOP/s table per routine. Every point is also written
 to the results file, one JSON object per line:
-- `id`, `setting`, `impl`, `n`, `depth`, `precisions`, `kind` (`time` or `build`), `time_s`,
-  `gflops`, `reps`, `status`;
+- `id`, `backend`, `setting`, `impl`, `variant`, `n`, `depth`, `precisions`, `kind` (`time` or
+  `build`), `time_s`, `gflops`, `reps`, `status`, and `msg` for an error;
 - a first line, `"id":"__env__"`, with the device, the Julia version, the NextLA version and the
   thread counts.
 
@@ -106,8 +110,7 @@ These are the fields of the files behind the docs page.
 
 ## Notes
 
-- Julia 1.10 is recommended on the GPU. On newer versions, building a `SymmMixedPrec` or
-  `TriMixedPrec` from a device array may fail; such a point is reported as an error and the run
-  goes on.
+- Julia 1.10 is the version the docs page was run with; newer versions work too. A point that
+  fails is reported as an error and the run goes on.
 - Only the CPU and CUDA are supported for now. NextLA's routines run on AMDGPU, oneAPI and Metal
   too, but the vendor comparisons there are not in this runner yet.

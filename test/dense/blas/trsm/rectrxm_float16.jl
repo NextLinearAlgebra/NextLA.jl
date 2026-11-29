@@ -34,7 +34,6 @@ test_params(n = "order of the triangle A")   # the number options it takes (--pa
             @test norm(Float64.(got) - exact) / norm(exact) < 1e-3
         end
     end
-
 end
 
 # Transposed Float16 operands and views, both sides of both thresholds, against the Float64 answer.

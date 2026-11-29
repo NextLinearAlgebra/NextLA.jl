@@ -2,10 +2,6 @@
 
 test_params(batch = "matrices in a batch")   # the number options it takes (--params)
 
-using LinearAlgebra
-using Random
-using Test
-
 # A well-conditioned triangle: diagonal in [1, 1.5], off-diagonal of size 1/n.
 function _trsmb_triangle(T, n, uplo)
     A = (uplo == 'L' ? tril : triu)((rand(T, n, n) .- T(0.5)) ./ T(n))

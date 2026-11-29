@@ -16,7 +16,7 @@ function _urx_rogue(A, uplo, diag = 'N')
     return R
 end
 
-# Every flag on every backend: portable recursion on the CPU, oneAPI, Metal; vendor library on CUDA, AMDGPU.
+# Every side, uplo, trans and func on every backend (diag below): portable recursion on the CPU, oneAPI, Metal; vendor library on CUDA, AMDGPU.
 for (backend_name, ArrayType, synchronize) in available_backends()
     @testset "unified_rectrxm! [$backend_name]" begin
         @testset "$T func=$func side=$side uplo=$uplo trans=$trans n=$n m=$m" for
@@ -57,14 +57,13 @@ end
 
 # Each call lands in the expected source file (src/ or the backend's extension).
 @testset "unified_rectrxm! dispatch" begin
-    _slashes(p) = replace(p, "\\" => "/")
     n = 8
     A = Matrix(LowerTriangular(rand(Float32, n, n) .+ 1)) + Diagonal(10 * ones(Float32, n))
     B = rand(Float32, n, 2) .+ 1
     # The seven-argument form only delegates, so it lands in src/; extensions specialise the eight-argument one.
-    @test endswith(_slashes(_method_file(unified_rectrxm!, 'L', 'L', 'N', 1.0f0, 'S', A, B)),
+    @test endswith(_method_file(unified_rectrxm!, 'L', 'L', 'N', 1.0f0, 'S', A, B),
                    "src/dense/blas/trsm/rectrxm.jl")
-    @test endswith(_slashes(_method_file(unified_rectrxm!, 'L', 'L', 'N', 'N', 1.0f0, 'S', A, B)),
+    @test endswith(_method_file(unified_rectrxm!, 'L', 'L', 'N', 'N', 1.0f0, 'S', A, B),
                    "src/dense/blas/trsm/rectrxm.jl")
 
     # Backends with a vendor fast path; the rest stay on the portable kernels.
@@ -72,7 +71,7 @@ end
     for (name, AT, _) in available_gpu_backends()
         haskey(fast, name) || continue
         Ag, Bg = AT(A), AT(B)
-        @test endswith(_slashes(_method_file(unified_rectrxm!, 'L', 'L', 'N', 'N', 1.0f0, 'S', Ag, Bg)),
+        @test endswith(_method_file(unified_rectrxm!, 'L', 'L', 'N', 'N', 1.0f0, 'S', Ag, Bg),
                        fast[name])
     end
 end

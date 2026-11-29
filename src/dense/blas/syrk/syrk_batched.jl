@@ -46,6 +46,7 @@ function syrk_batched!(uplo::Char,
                        A::AbstractArray{<:Any, 3},
                        beta,
                        C::AbstractArray{<:Any, 3})
+    uplo, trans = uppercase(uplo), uppercase(trans)   # flags in either case, as BLAS and LAPACK take them
     size(A, 3) == size(C, 3) || size(A, 3) == 1 ||
         throw(DimensionMismatch("syrk_batched!: A and C batch sizes are incompatible"))
     @warn "syrk_batched! has no native batched SYRK here; looping syrk!" backend=string(typeof(A)) layout=:strided
@@ -76,6 +77,7 @@ function syrk_batched!(uplo::Char,
                        A::AbstractVector{<:AbstractMatrix},
                        beta,
                        C::AbstractVector{<:AbstractMatrix})
+    uplo, trans = uppercase(uplo), uppercase(trans)   # flags in either case, as BLAS and LAPACK take them
     length(A) == length(C) || throw(DimensionMismatch("syrk_batched!: matrix batches must have matching lengths"))
     @warn "syrk_batched! has no native batched SYRK here; looping syrk!" backend=string(typeof(A)) layout=:pointer
     return _syrk_batched_fallback!(uplo, trans, alpha, A, beta, C)

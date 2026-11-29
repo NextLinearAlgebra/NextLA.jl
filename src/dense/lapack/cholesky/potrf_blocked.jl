@@ -1,6 +1,6 @@
 export cholesky_blocked!
 
-# Right-looking blocked Cholesky: the panel form of the factorisation, driving a
+# Left-looking blocked Cholesky: the panel form of the factorisation, driving a
 # shared-memory kernel on each diagonal block.
 #
 # Source: vicki-development @ 694d019, src/potrf.jl -- the live third of it; the
@@ -11,7 +11,7 @@ export cholesky_blocked!
 # This is the blocked counterpart to potrf_recursive!: same factorisation, a
 # panel sweep instead of a subdivision. For a single diagonal block, cholesky_lower!
 # in potrf_kernel.jl is the portable choice; this is for a matrix large enough
-# that the trailing update dominates.
+# that the block-column GEMMs dominate.
 
 # The branch tiles a 64-wide block into shared memory with one column of padding,
 # so that column c lands at (c-1)*CHOL_STRIDE and consecutive rows fall in

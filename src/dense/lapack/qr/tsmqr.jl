@@ -46,6 +46,7 @@ in blocked QR algorithms. The compact WY form enables efficient block updates.
 """
 function tsmqr!(side::Char, trans::Char, m1::Integer, n1::Integer, m2::Integer, n2::Integer, k::Integer, ib::Integer,
     A1::AbstractMatrix{T}, A2::AbstractMatrix{T}, V::AbstractMatrix{T}, T_mat::AbstractMatrix{T}, work::AbstractVector{T}) where {T}
+    side, trans = uppercase(side), uppercase(trans)   # flags in either case, as BLAS and LAPACK take them
 
     # Input validation with descriptive error messages
     if side != 'L' && side != 'R'
@@ -199,6 +200,7 @@ true
 """
 function tsmqr!(side::Char, trans::Char, A1::AbstractMatrix{T}, A2::AbstractMatrix{T}, 
                V::AbstractMatrix{T}, T_matrix::AbstractMatrix{T}) where {T}
+    side, trans = uppercase(side), uppercase(trans)   # flags in either case, as BLAS and LAPACK take them
     m1, n1 = size(A1)
     m2, n2 = size(A2)
     ib, k = size(T_matrix)

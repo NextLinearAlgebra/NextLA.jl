@@ -96,3 +96,6 @@ function NextLA.gemmEx_batched!(transA::Char,
     transA, transB = uppercase(transA), uppercase(transB)   # BLAS takes either case
     throw(ArgumentError("NextLA.gemmEx_batched! pointer-batched mixed-type GEMM is not supported on oneAPI"))
 end
+
+# gemmEx! is refused here: recgemm! keeps wider operands wide, Float16 products go to _half_gemm_widened! (B50).
+NextLA._half_gemm_ok(::oneAPI.oneAPIBackend) = false

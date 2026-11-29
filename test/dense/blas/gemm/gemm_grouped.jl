@@ -2,6 +2,7 @@
 
 using Test
 
+# Small fixed tasks: the CPU loop and its prepared replay; on CUDA two groups, Float16 storage and a misaligned operand.
 @testset "grouped GEMM" begin
     @test NextLA.supports_grouped_gemm(KernelAbstractions.CPU())
     A_cpu = Float32[1 2; 3 4]
@@ -112,13 +113,14 @@ for (backend_name, ArrayType, synchronize) in available_backends()
         end
 
         if backend_name == "CUDA"
-            # TF32 rounds the operands to 10 fraction bits; Float16 storage accumulates in Float32.
+            # TF32 rounds the operands to 10 fraction bits.
             @testset "Float32, TF32" begin
                 host, tasks = _grouped_tasks(ArrayType, Float32, Float32, 12)
                 NextLA.precision_gemm_grouped!(tasks, NextLA.TF32())
                 synchronize(tasks[1].C)
                 @test _grouped_ratio(host, tasks, 1.5, -0.5, 2.0^-10) <= BLAS_TEST_THRESHOLD
             end
+            # Float16 storage accumulates in Float32.
             @testset "Float16 storage, Float32 compute" begin
                 host, tasks = _grouped_tasks(ArrayType, Float16, Float16, 12)
                 NextLA.precision_gemm_grouped!(tasks, NextLA.GEMMCompute{Float32}())

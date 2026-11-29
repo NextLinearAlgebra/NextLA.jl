@@ -377,10 +377,9 @@ function getc2!(A::NextLAMatrix{T}, ::CompletePivoting; check::Bool = true,  all
     ipiv = Vector{Int}(undef, minmn)
     jpiv = Vector{Int}(undef, minmn)
     
-    realt = typeof(real(A[1,1]))
-    if n == 0
-        return
-    end
+    realt = real(T)   # not real(A[1,1]), which an empty A does not have
+    # An empty A returns its empty factorization, as for n >= 1 (it returned nothing).
+    n == 0 && return LU{T,typeof(A),typeof(ipiv)}(A, ipiv, jpiv, convert(LinearAlgebra.BlasInt, 0))
 
     ep = lamch(realt, 'P')
     smlnum  = lamch(realt, 'S') / ep
@@ -391,16 +390,19 @@ function getc2!(A::NextLAMatrix{T}, ::CompletePivoting; check::Bool = true,  all
         bignum = sqrt(bignum)
     end
 
+    # n = 1 as LAPACK's ?getc2: a pivot below smlnum is set to smlnum with info = 1. It returned nothing, and a
+    # tiny pivot raised a MethodError (info[] on an Int); now it returns the factorization and checks it like n >= 2.
     if n == 1
         ipiv[1] = 1
         jpiv[1] = 1
 
         if abs(A[1,1]) < smlnum
-            info[] = 1
+            info = 1
             A[1,1] = T(smlnum)
         end
 
-        return
+        check && _check_lu_success(info, allowsingular)
+        return LU{T,typeof(A),typeof(ipiv)}(A, ipiv, jpiv, convert(LinearAlgebra.BlasInt, info))
     end
 
     # factorize A using complete pivoting

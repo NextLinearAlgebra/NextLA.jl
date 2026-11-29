@@ -13,8 +13,8 @@ other fast-math settings.
 
 `NextLA` separates its primary BLAS surface from the advanced `Ex` interfaces:
 
-1. Ordinary dense GEMM is `gemm!`, which forwards to `mul!`.
-2. `gemm_batched!` provides the batched GEMM surface used by TLR algorithms.
+1. Ordinary dense GEMM is `gemm!`, which forwards to `mul!` (Float16 on the CPU and CUDA to `gemmEx!`, for Float32 sums).
+2. `gemm_batched!` provides the batched GEMM surface, for many independent products.
 3. `NextLA.gemmEx!` and `NextLA.gemmEx_batched!` are advanced APIs for
    mixed-type GEMM where the result storage may differ from the operand
    storage.
@@ -110,6 +110,26 @@ const NATIVE_GEMM_TYPES = Union{Float16, Float32, Float64, ComplexF32, ComplexF6
     end
     return Float32
 end
+
+# TF32 for Float32 GEMMs, scoped to one task: inside _with_tf32, a backend's Float32 x Float32 GEMM with a
+# Float32 sum may use TF32 tensor cores (CUDA: CUBLAS_COMPUTE_32F_FAST_TF32: inputs rounded to a 10-bit
+# fraction, Float32 sum). Only routines whose error is already set by Float16 storage open the scope (the
+# mixed-precision LU); child tasks start without it, so the LU and the recgemm! inside it reopen it in theirs.
+# Outside it nothing changes.
+_tf32_on() = get(task_local_storage(), :nextla_tf32, false)::Bool
+_with_tf32(f, on::Bool=true) = (!on || _tf32_on()) ? f() : task_local_storage(f, :nextla_tf32, true)
+
+# Whether a Float16 x Float16 product written into this Float16 array sums in Float32 (gemmEx! with
+# compute_type = Float32, or _half_gemm_widened! on Metal and oneAPI). A backend that returns false keeps the
+# mixed-precision update's Float32 copy; none does since oneAPI's products went to _half_gemm_widened! (B50).
+_inplace_half_ok(::KernelAbstractions.Backend) = true
+_inplace_half_ok(A::AbstractArray) = _inplace_half_ok(get_backend(A))   # by backend, so views count too
+
+# Whether gemmEx! takes a Float16 x Float16 product into this array's backend. Metal and oneAPI refuse gemmEx!
+# (their extensions return false for their backends), so recgemm! does not round wider operands to Float16
+# there (_recgemm_round), and the dense Float16 products go to _half_gemm_widened! (B50).
+_half_gemm_ok(::KernelAbstractions.Backend) = true
+_half_gemm_ok(A::AbstractArray) = _half_gemm_ok(get_backend(A))   # by backend: C is often a view (recsyrk!, rectrxm)
 
 @inline function _check_compute_type(compute_type::Type)
     compute_type in GEMM_COMPUTE_TYPES ||

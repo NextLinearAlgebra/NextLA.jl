@@ -62,6 +62,30 @@ function _update_mixedprec_offdiag_block!(update!, block::AbstractMatrix{T}, sca
     return _requantize_mixedprec_offdiag_block!(block, P, scale)
 end
 
+# A Float16 block whose operands are Float16 too is updated in place: gemmEx sums in Float32 and rounds once on
+# store, as the Float32 copy would, without the copy and its range pass (measured 2026-11-29: recgemm! with
+# Float16 operands 1.12-1.30x, identical error). A Float16 backup lets an update that reached floatmax(Float16)
+# (an Inf, or a value that rounded to floatmax and would have raised the scale) be undone and redone through
+# the Float32 copy, which raises the scale, so the scales are exactly as before. Other operand types keep the
+# copy: cuBLAS takes no wider operand into a Float16 output without rounding it first. A backend whose Float16
+# x Float16 product into a Float16 array does not sum in Float32 keeps the copy too (_inplace_half_ok).
+function _update_offdiag!(update!, block::AbstractMatrix, scale::Float32, X, Y)
+    (eltype(block) == Float16 && eltype(X) == Float16 && eltype(Y) == Float16 && _inplace_half_ok(block)) ||
+        return _update_mixedprec_offdiag_block!(update!, block, scale)
+    backup = _scratch(block, Float16, size(block), :offdiag_backup)
+    backup .= block
+    update!(block)
+    m = maximum(x -> abs(Float32(x)), block)
+    (isfinite(m) && m < floatmax(Float16)) && return scale
+    block .= backup
+    return _update_mixedprec_offdiag_block!(update!, block, scale)
+end
+
+# Whether the top-level off-diagonal blocks are stored narrower than Float32 (a leaf never is). Where they are,
+# that storage sets the error, and the mixed LU and recgemm! let their Float32 GEMMs use TF32 (_with_tf32).
+# (A is a FullMixedPrec, defined after this file, so the argument is not annotated.)
+_top_narrow(A) = A.Base === nothing && (sizeof(real(eltype(A.A21))) < 4 || sizeof(real(eltype(A.A12))) < 4)
+
 function _solve_mixedprec_offdiag_block!(solve!, block::AbstractMatrix{T}, scale::Float32, ::Type{T_Base}) where {T<:AbstractFloat, T_Base<:AbstractFloat}
     T == T_Base && (solve!(block); return scale)
     W = _scratch(block, T_Base, size(block), :offdiag_solve)

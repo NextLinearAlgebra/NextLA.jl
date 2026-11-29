@@ -41,6 +41,7 @@ true
 ```
 """
 function potrf_recursive!(A::AbstractMatrix, block_size::Integer=POTRF_BLOCK_SIZE; uplo::Char='L')
+    uplo = uppercase(uplo)   # flags in either case, as BLAS and LAPACK take them
     uplo in ('L', 'U') || throw(ArgumentError("uplo must be 'L' or 'U', got '$uplo'"))
     block_size >= 1 || throw(ArgumentError("block_size must be at least 1"))
     size(A, 1) == size(A, 2) || throw(DimensionMismatch("potrf_recursive!: A must be square, got $(size(A))"))

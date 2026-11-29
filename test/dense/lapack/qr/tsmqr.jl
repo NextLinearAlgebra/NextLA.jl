@@ -45,8 +45,9 @@ end
 for (backend_name, ArrayType, synchronize) in available_backends()
     @testset "TSMQR [$backend_name]" begin
         # Both sides and trans, Q from a real factorization, several shapes and block sizes.
-        @testset "$T, side=$side, trans=$trans" for T in backend_types(ArrayType, (Float16, TEST_TYPES...)), side in test_flags(:side, ('L', 'R')), trans in test_flags(:trans, ('N', 'C'))
-            T === Float16 && backend_name != "CPU" && continue   # below
+        @testset "$T, side=$side, trans=$trans" for T in backend_types(ArrayType, (Float16, TEST_TYPES...)),
+                side in test_flags(:side, ('L', 'R')), trans in test_flags(:trans, ('N', 'C'))
+            T === Float16 && backend_name != "CPU" && continue   # B40, pinned below
             for (n, m, ib) in test_cases((:n, :m, :ib), ((1, 1, 1), (5, 1, 2), (7, 5, 3), (24, 20, 8), (16, 16, 4), (5, 12, 8)))
                 V2, Tm, Q = _tsmqr_factor(T, n, m, ib)
                 q = 9
@@ -58,7 +59,7 @@ for (backend_name, ArrayType, synchronize) in available_backends()
             end
         end
 
-        # Float16 on a GPU: parfb! falls back to scalar indexing for some or all shapes (source issue B40).
+        # Float16 on a GPU: parfb! falls back to scalar indexing for some or all shapes (B40).
         backend_name == "CPU" || @testset "Float16" begin
             ok = try
                 for side in test_flags(:side, ('L', 'R')), trans in test_flags(:trans, ('N', 'C')), (n, m, ib) in ((1, 1, 1), (5, 1, 2), (7, 5, 3), (24, 20, 8), (16, 16, 4), (5, 12, 8))
@@ -73,7 +74,7 @@ for (backend_name, ArrayType, synchronize) in available_backends()
             @test_broken ok
         end
 
-        # Square tiles of the size tiled QR uses (nb = 256, ib = 32) and multiples of it, Q in Float64; Float16 on a GPU fails (B40, above).
+        # Square tiles of the size tiled QR uses (nb = 256, ib = 32) and its multiples, Q in Float64; Float16 on a GPU is skipped (B40).
         @testset "tiles n=$n, m=$m, ib=$ib, $T" for T in backend_types(ArrayType, (Float16, Float32, Float64)),
                 (n, m, ib) in test_cases((:n, :m, :ib), ((256, 256, 32), (512, 512, 32), (1024, 1024, 32)))
             T === Float16 && backend_name != "CPU" && continue
@@ -115,6 +116,23 @@ for (backend_name, ArrayType, synchronize) in available_backends()
             Z = ArrayType(zeros(T, 8, 8))
             @test_throws ArgumentError NextLA.tsmqr!('X', 'N', 8, 8, 8, 8, 4, 2, Z, Z, ArrayType(zeros(T, 8, 4)), ArrayType(zeros(T, 2, 4)), ArrayType(zeros(T, 16)))
             @test_throws ArgumentError NextLA.tsmqr!('L', 'X', 8, 8, 8, 8, 4, 2, Z, Z, ArrayType(zeros(T, 8, 4)), ArrayType(zeros(T, 2, 4)), ArrayType(zeros(T, 16)))
+        end
+
+        @testset "lowercase flags give the same result" begin
+            T = supports_float64(ArrayType) ? Float64 : Float32
+            V2, Tm, _ = _tsmqr_factor(T, 7, 5, 3)
+            Vd, Td = ArrayType(V2), ArrayType(Tm)
+            for side in test_flags(:side, ('L', 'R')), trans in test_flags(:trans, ('N', 'C', 'T'))
+                C1, C2 = side == 'L' ? (randn(T, 7, 9), randn(T, 5, 9)) : (randn(T, 9, 7), randn(T, 9, 5))
+                (a1, b1, c1, d1), (a2, b2, c2, d2) = ((ArrayType(copy(C)) for _ in 1:4) for C in (C1, C2))
+                dims = side == 'L' ? (7, 9, 5, 9) : (9, 7, 9, 5)
+                NextLA.tsmqr!(side, trans, dims..., 7, 3, a1, a2, Vd, Td, ArrayType(zeros(T, 27)))
+                NextLA.tsmqr!(lowercase(side), lowercase(trans), dims..., 7, 3, b1, b2, Vd, Td, ArrayType(zeros(T, 27)))
+                NextLA.tsmqr!(side, trans, c1, c2, Vd, Td)
+                NextLA.tsmqr!(lowercase(side), lowercase(trans), d1, d2, Vd, Td)
+                @test Array(b1) == Array(a1) && Array(b2) == Array(a2)
+                @test Array(d1) == Array(c1) && Array(d2) == Array(c2)
+            end
         end
     end
 end

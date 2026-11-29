@@ -2,7 +2,7 @@
 
 test_params(n = "order of the triangle A")   # the number options it takes (--params)
 
-# A triangle with O(1) diagonal and off-diagonal part, well conditioned with or without a unit diagonal.
+# A triangle with diagonal in [1, 2) and off-diagonal entries below 1/n: well conditioned, unit diagonal or not.
 function _mxp_trxm_matrix(T, n, uplo)
     S = mxp_tri(uplo, mxp_rand(T, n, n) ./ T(n))
     S[LinearAlgebra.diagind(S)] .= one(T) .+ rand(T, n)
@@ -33,22 +33,6 @@ function _mxp_trxm_err(side, uplo, trans, diag, func, alpha, Ad, X, B)
         return mxp_trsm_backward_error(side, uplo, trans, diag, Ad, X, alpha .* Float64.(B))
     end
     return mxp_relerr(X, alpha .* mxp_trmm_reference(side, uplo, trans == 'C' ? 'T' : trans, diag, Ad, B))
-end
-
-# B48: on a GPU a transposed Float16 block meets a Float16 B in gemmEx!, which takes no Transpose there.
-_mxp_trxm_b48(S, P, trans) = S === Float16 && Float16 in P && trans != 'N'
-
-# B50: Metal and oneAPI refuse gemmEx!, which a split container's products take on a device with a Float16 block or B.
-_mxp_trxm_b50(name, S, P, n) = name in ("Metal", "oneAPI") && n > 1 && length(P) > 1 && (S === Float16 || Float16 in P)
-
-# f() for a B48 or B50 case, false when gemmEx! refuses it; run outside @test_broken, which counts any error as Broken.
-function _mxp_trxm_gemmex(f)
-    try
-        return f()
-    catch e
-        e isa ArgumentError && occursin("gemmEx!", sprint(showerror, e)) || rethrow()
-        return false
-    end
 end
 
 cpu_wanted() && @testset "RECTRXM mixed [CPU]" begin
@@ -231,7 +215,7 @@ cpu_wanted() && @testset "RECTRXM mixed [CPU]" begin
         @test _mxp_trxm_err('L', 'L', 'N', 'N', func, 1.0, Ad, X, B) <= mxp_tol(Float32, n)
     end
 
-    # diag 'U' with a scaled leaf: the stored unit diagonal stands for the scale, not 1 (src :143-148), so the result is wrong.
+    # diag 'U' with a scaled leaf: the stored unit diagonal stands for the scale, not 1 (src :148-151), so the result is wrong.
     @testset "diag U with a scaled leaf, $(nameof(kind)) side=$side func=$func" for kind in (TriMixedPrec, FullMixedPrec),
             side in test_flags(:side, ('L',)), func in ('S',)
         n, P = kind === TriMixedPrec ? (8, DataType[Float32]) : (37, DataType[Float16, Float32])
@@ -342,12 +326,6 @@ end
         B = side == 'L' ? mxp_rand(S, n, 4) : mxp_rand(S, 4, n)
         X = AT(copy(B))
         tol = mxp_tol(mxp_narrowest(vcat(P, S)), n)
-        if _mxp_trxm_b48(S, P, trans) || _mxp_trxm_b50(name, S, P, n)
-            ok = _mxp_trxm_gemmex(() -> (unified_rectrxm!(side, uplo, trans, diag, S(2), func, Amp, X);
-                                         _mxp_trxm_err(side, uplo, trans, diag, func, 2.0, _mxp_stored(Amp, uplo), X, B) <= tol))
-            @test_broken ok
-            continue
-        end
         unified_rectrxm!(side, uplo, trans, diag, S(2), func, Amp, X)
         @test X isa AT
         @test _mxp_trxm_err(side, uplo, trans, diag, func, 2.0, _mxp_stored(Amp, uplo), X, B) <= tol
@@ -364,12 +342,6 @@ end
         X = AT(copy(B))
         tol = mxp_tol(mxp_narrowest(vcat(P, S)), n)
         Ad = _mxp_stored(mxp_host(Amp), uplo)
-        if _mxp_trxm_b48(S, P, trans) || _mxp_trxm_b50(name, S, P, n)
-            ok = _mxp_trxm_gemmex(() -> (unified_rectrxm!(side, uplo, trans, diag, S(2), func, Amp, X);
-                                         _mxp_trxm_err(side, uplo, trans, diag, func, 2.0, Ad, X, B) <= tol))
-            @test_broken ok
-            continue
-        end
         unified_rectrxm!(side, uplo, trans, diag, S(2), func, Amp, X)
         @test X isa AT
         @test _mxp_trxm_err(side, uplo, trans, diag, func, 2.0, Ad, X, B) <= tol
@@ -386,12 +358,6 @@ end
         B = side == 'L' ? mxp_rand(T, n, 4) : mxp_rand(T, 4, n)
         X = AT(copy(B))
         tol = mxp_tol(Float16, n)
-        if _mxp_trxm_b50(name, T, P, n)
-            ok = _mxp_trxm_gemmex(() -> (unified_rectrxm!(side, uplo, 'C', 'U', T(2), 'S', Amp, X);
-                                         _mxp_trxm_err(side, uplo, 'C', 'U', 'S', 2.0, _mxp_stored(mxp_host(Amp), uplo), X, B) <= tol))
-            @test_broken ok
-            continue
-        end
         unified_rectrxm!(side, uplo, 'C', 'U', T(2), 'S', Amp, X)
         @test X isa AT
         @test _mxp_trxm_err(side, uplo, 'C', 'U', 'S', 2.0, _mxp_stored(mxp_host(Amp), uplo), X, B) <= tol
@@ -403,13 +369,6 @@ end
         Bbig = mxp_rand(TB, 2n, 8)
         D = AT(copy(Bbig))
         Ad = _mxp_stored(mxp_host(Amp), 'L')
-        if _mxp_trxm_b50(name, TB, P, n)
-            ok = _mxp_trxm_gemmex(() -> (unified_rectrxm!('L', 'L', 'N', 'N', one(TB), 'S', Amp, view(D, 1:2:2n-1, 2:2:8));
-                                         _mxp_trxm_err('L', 'L', 'N', 'N', 'S', 1.0, Ad, Array(D)[1:2:2n-1, 2:2:8],
-                                                       Bbig[1:2:2n-1, 2:2:8]) <= mxp_tol(Float16, n)))
-            @test_broken ok
-            continue
-        end
         unified_rectrxm!('L', 'L', 'N', 'N', one(TB), 'S', Amp, view(D, 1:2:2n-1, 2:2:8))
         R = Array(D)
         @test _mxp_trxm_err('L', 'L', 'N', 'N', 'S', 1.0, Ad, R[1:2:2n-1, 2:2:8], Bbig[1:2:2n-1, 2:2:8]) <= mxp_tol(Float16, n)
@@ -417,7 +376,7 @@ end
         @test R[2:2:2n, :] == Bbig[2:2:2n, :] && R[:, 1:2:7] == Bbig[:, 1:2:7] broken=(TB === Float32 && name == "AMDGPU")
     end
 
-    # B the transpose of a device matrix: the update's all(isfinite) and generic matmul index it scalar by scalar.
+    # B the transpose of a device matrix: the off-diagonal update indexes its views scalar by scalar.
     @testset "B the $w of a device $S matrix, func=$func" for S in backend_types(AT, (Float32,)), w in (transpose,), func in ('S',)
         Amp = _mxp_trxm_container(TriMixedPrec, Float32, n, 'L', DataType[Float16, Float32], AT)
         B0 = mxp_rand(S, 3, n)
@@ -460,12 +419,6 @@ end
             X = AT(copy(B))
             tol = mxp_tol(mxp_narrowest(vcat(P, S)), n1)
             Ad = _mxp_stored(mxp_host(Amp), 'L')
-            if _mxp_trxm_b50(name, S, P, n1)
-                ok = _mxp_trxm_gemmex(() -> (unified_rectrxm!(side, 'L', 'N', 'N', one(S), func, Amp, X);
-                                             _mxp_trxm_err(side, 'L', 'N', 'N', func, 1.0, Ad, X, B) <= tol))
-                @test_broken ok
-                continue
-            end
             unified_rectrxm!(side, 'L', 'N', 'N', one(S), func, Amp, X)
             @test _mxp_trxm_err(side, 'L', 'N', 'N', func, 1.0, Ad, X, B) <= tol
         end
@@ -478,12 +431,6 @@ end
         B = mxp_rand(T, n1, 3)
         X = AT(copy(B))
         Ad = _mxp_stored(mxp_host(Amp), 'L')
-        if _mxp_trxm_b50(name, T, P, n1)
-            ok = _mxp_trxm_gemmex(() -> (unified_rectrxm!('L', 'L', 'N', 'N', one(T), 'S', Amp, X);
-                                         _mxp_trxm_err('L', 'L', 'N', 'N', 'S', 1.0, Ad, X, B) <= mxp_tol(Float16, n1)))
-            @test_broken ok
-            continue
-        end
         unified_rectrxm!('L', 'L', 'N', 'N', one(T), 'S', Amp, X)
         @test _mxp_trxm_err('L', 'L', 'N', 'N', 'S', 1.0, Ad, X, B) <= mxp_tol(Float16, n1)
     end
@@ -494,11 +441,6 @@ end
         P = DataType[Float16, Float32]
         Amp = _mxp_trxm_container(TriMixedPrec, Float32, n, 'L', P, AT)
         X = AT(side == 'L' ? zeros(S, n, 0) : zeros(S, 0, n))
-        if _mxp_trxm_b50(name, S, P, n)
-            ok = _mxp_trxm_gemmex(() -> unified_rectrxm!(side, 'L', 'N', 'N', one(S), func, Amp, X) === X)
-            @test_broken ok
-            continue
-        end
         @test unified_rectrxm!(side, 'L', 'N', 'N', one(S), func, Amp, X) === X
     end
 
@@ -512,12 +454,6 @@ end
         B = side == 'L' ? mxp_rand(Float32, ns, 3) : mxp_rand(Float32, 3, ns)
         X = AT(copy(B))
         Ad = _mxp_stored(mxp_host(Amp), uplo)
-        if _mxp_trxm_b50(name, Float32, P, ns)
-            ok = _mxp_trxm_gemmex(() -> (unified_rectrxm!(side, uplo, trans, diag, 2f0, func, Amp, X);
-                                         _mxp_trxm_err(side, uplo, trans, diag, func, 2.0, Ad, X, B) <= mxp_tol(Float16, ns)))
-            @test_broken ok
-            continue
-        end
         unified_rectrxm!(side, uplo, trans, diag, 2f0, func, Amp, X)
         @test _mxp_trxm_err(side, uplo, trans, diag, func, 2.0, Ad, X, B) <= mxp_tol(Float16, ns)
     end
@@ -529,15 +465,9 @@ end
         B = mxp_rand(Float32, 8, 2)
         B[2, 1] = Inf32
         X = AT(B)
-        if _mxp_trxm_b50(name, Float32, P, 8)
-            ok = _mxp_trxm_gemmex(() -> (unified_rectrxm!('L', 'L', 'N', 'N', 1f0, 'M', Amp, X);
-                                         R = Array(X); !isfinite(R[2, 1]) && all(isfinite, R[:, 2])))
-            @test_broken ok
-        else
-            unified_rectrxm!('L', 'L', 'N', 'N', 1f0, 'M', Amp, X)
-            R = Array(X)
-            @test !isfinite(R[2, 1]) && all(isfinite, R[:, 2])
-        end
+        unified_rectrxm!('L', 'L', 'N', 'N', 1f0, 'M', Amp, X)
+        R = Array(X)
+        @test !isfinite(R[2, 1]) && all(isfinite, R[:, 2])
     end
 
     # An off-diagonal product keeps B values past floatmax(Float16) through a scaled copy.
@@ -549,15 +479,9 @@ end
         B = 1.0f6 .* mxp_rand(Float32, ns, 3)
         X = AT(copy(B))
         Ad = _mxp_stored(mxp_host(Amp), 'L')
-        if _mxp_trxm_b50(name, Float32, P, ns)
-            ok = _mxp_trxm_gemmex(() -> (unified_rectrxm!('L', 'L', 'N', 'N', 1f0, func, Amp, X);
-                                         _mxp_trxm_err('L', 'L', 'N', 'N', func, 1.0, Ad, X, B) <= mxp_tol(Float16, ns)))
-            @test_broken ok
-        else
-            unified_rectrxm!('L', 'L', 'N', 'N', 1f0, func, Amp, X)
-            @test all(isfinite, Array(X))
-            @test _mxp_trxm_err('L', 'L', 'N', 'N', func, 1.0, Ad, X, B) <= mxp_tol(Float16, ns)
-        end
+        unified_rectrxm!('L', 'L', 'N', 'N', 1f0, func, Amp, X)
+        @test all(isfinite, Array(X))
+        @test _mxp_trxm_err('L', 'L', 'N', 'N', func, 1.0, Ad, X, B) <= mxp_tol(Float16, ns)
     end
 
     # A leaf past floatmax(Float32) needs Float64 data.
@@ -573,7 +497,7 @@ end
         @test _mxp_trxm_err('L', 'L', 'N', 'N', func, 1.0, Ad, X, B) <= mxp_tol(Float32, ns)
     end
 
-    # diag 'U' with a scaled leaf: the stored unit diagonal stands for the scale, not 1 (src :143-148); needs Float64 data.
+    # diag 'U' with a scaled leaf: the stored unit diagonal stands for the scale, not 1 (src :148-151); needs Float64 data.
     @testset "diag U with a scaled leaf, $(nameof(kind)) side=$side func=$func" for kind in (TriMixedPrec, FullMixedPrec),
             side in test_flags(:side, ('L',)), func in ('S',)
         supports_float64(AT) || continue
@@ -587,7 +511,7 @@ end
         @test_broken _mxp_trxm_err(side, 'L', 'N', 'U', func, 1.0, _mxp_stored(mxp_host(Amp), 'L'), X, B) <= mxp_tol(mxp_narrowest(P), ns)
     end
 
-    # A Float32 block wider than a Float16 B is rounded to Float16 before the product (recgemm.jl:59-61), so values past 65504 overflow.
+    # On a device a Float32 block wider than a Float16 B is rounded to Float16 first (dense recgemm.jl:70-72), so values past 65504 overflow.
     @testset "a Float32 block past floatmax(Float16) with a Float16 B, side=$side" for side in test_flags(:side, ('L', 'R'))
         ns = 32
         A = mxp_tri('L', 1f5 .* mxp_rand(Float32, ns, ns))

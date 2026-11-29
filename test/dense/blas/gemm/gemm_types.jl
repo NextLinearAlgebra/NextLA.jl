@@ -1,4 +1,4 @@
-# The compute-type table and rule (src/dense/blas/gemm/gemm_types.jl).
+# GEMM_COMPUTE_TYPES and default_compute_type (src/dense/blas/gemm/gemm_types.jl).
 
 cpu_wanted() && @testset "GEMM compute types" begin
     @test NextLA.GEMM_COMPUTE_TYPES == (Float16, Float32, Float64, ComplexF32, ComplexF64, Int32)

@@ -2,7 +2,7 @@
 
 test_params(m = "rows of C", n = "columns of C")   # the number options it takes (--params)
 
-# V (p×k) with junk above and on its unit diagonal, T from larft (upper) with junk below; W and Tu as read.
+# Returns V (p×k, junk above and on the unit diagonal), W (V as larfb! reads it), Tu = larft's T, Tj = Tu with junk below.
 function _larfb_inputs(T, p, k)
     V = 3 .* randn(T, p, k)
     W = tril(V, -1) + Matrix{T}(I, p, k)
@@ -24,9 +24,10 @@ end
 for (backend_name, ArrayType, synchronize) in available_backends()
     @testset "LARFB [$backend_name]" begin
         # Both sides and trans, square and rectangular, k = 1, 4 and the whole panel.
-        @testset "$T, side=$side, trans=$trans" for T in backend_types(ArrayType, (Float16, TEST_TYPES...)), side in test_flags(:side, ('L', 'R')), trans in test_flags(:trans, ('N', 'C'))
+        @testset "$T, side=$side, trans=$trans" for T in backend_types(ArrayType, (Float16, TEST_TYPES...)),
+                side in test_flags(:side, ('L', 'R')), trans in test_flags(:trans, ('N', 'C'))
             if T === Float16 && backend_name != "CPU"
-                # Float16 on a GPU falls back to scalar indexing (no triangular multiply; source issue B36).
+                # Float16 on a GPU: no device triangular multiply, so scalar indexing (B36).
                 V, W, Tu, Tj = _larfb_inputs(T, 5, 3)
                 @test_broken (NextLA.larfb!(side, trans, 'F', 'C', ArrayType(V), ArrayType(Tj), ArrayType(randn(T, 5, 5))); true)
                 continue
@@ -95,6 +96,20 @@ for (backend_name, ArrayType, synchronize) in available_backends()
             end
             @test_throws ArgumentError NextLA.larfb!('X', 'N', 'F', 'C', V, Tm, C)
             @test_throws ArgumentError NextLA.larfb!('L', 'X', 'F', 'C', V, Tm, C)
+        end
+
+        @testset "lowercase flags give the same result" begin
+            T = supports_float64(ArrayType) ? Float64 : Float32
+            V, _, _, Tj = ArrayType.(_larfb_inputs(T, 10, 3))
+            for side in test_flags(:side, ('L', 'R')), trans in test_flags(:trans, ('N', 'C', 'T'))
+                C0 = side == 'L' ? randn(T, 10, 8) : randn(T, 8, 10)
+                a, b, c, d = (ArrayType(copy(C0)) for _ in 1:4)
+                NextLA.larfb!(side, trans, 'F', 'C', size(C0)..., 3, V, 10, Tj, a, ArrayType(zeros(T, 8, 3)))
+                NextLA.larfb!(lowercase(side), lowercase(trans), 'f', 'c', size(C0)..., 3, V, 10, Tj, b, ArrayType(zeros(T, 8, 3)))
+                NextLA.larfb!(side, trans, 'F', 'C', V, Tj, c)
+                NextLA.larfb!(lowercase(side), lowercase(trans), 'f', 'c', V, Tj, d)
+                @test Array(b) == Array(a) && Array(d) == Array(c)
+            end
         end
     end
 end

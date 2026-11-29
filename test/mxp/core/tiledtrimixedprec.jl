@@ -1,6 +1,7 @@
 # TiledTriMixedPrec (src/mxp/core/tiledtrimixedprec.jl). Helpers: test/setup/mxp.jl.
 
 test_params(n = "order of A", tile = "largest tile (the threshold)")   # the number options it takes (--params)
+
 # A given --precisions list: a tiled container takes one or two types (off-diagonal, then diagonal).
 _tiled_precisions(P) = length(P) <= 2 || "TiledTriMixedPrec takes one or two precisions"
 _tiled_valid(n, t) = (n >= 1 && t >= 1) || "n and tile must be at least 1"
@@ -76,7 +77,7 @@ cpu_wanted() && @testset "TiledTriMixedPrec [CPU]" begin
         M = TiledTriMixedPrec(G, uplo; precisions=DataType[Float32, Float64], threshold=4)
         @test isequal(G, G0)   # the input is left as it was
         @test mxp_storage_ok(reconstruct_matrix(M), mxp_tri(uplo, A), mxp_expected_tile_map(8, 4, DataType[Float32, Float64]))
-        # NaN or Inf in a stored off-diagonal tile is refused.
+        # NaN or Inf in a stored off-diagonal tile (the uplo triangle) is refused.
         for bad in (NaN, Inf)
             H = mxp_tri(uplo, mxp_rand(Float64, 8, 8))
             uplo == 'L' ? (H[8, 1] = bad) : (H[1, 8] = bad)
@@ -112,6 +113,13 @@ cpu_wanted() && @testset "TiledTriMixedPrec [CPU]" begin
         @test_throws ArgumentError TiledTriMixedPrec(A, 'L'; precisions=DataType[Float16, Float32, Float64], threshold=2)
     end
 
+    @testset "uplo in either case, uplo=$uplo" for uplo in test_flags(:uplo, ('L', 'U'))
+        A = rand(8, 8)
+        a = TiledTriMixedPrec(A, uplo; precisions=DataType[Float32, Float64], threshold=2)
+        b = TiledTriMixedPrec(A, lowercase(uplo); precisions=DataType[Float32, Float64], threshold=2)
+        @test b.uplo == uplo && reconstruct_matrix(b) == reconstruct_matrix(a)
+    end
+
     @testset "out-of-bounds indexing throws" begin
         M = TiledTriMixedPrec(tril(rand(8, 8)), 'L'; precisions=DataType[Float32, Float64], threshold=2)
         @test_throws BoundsError M[0, 1]
@@ -136,7 +144,7 @@ end
         @test Array(R) == reconstruct_matrix(TiledTriMixedPrec(A, uplo; precisions=P, threshold=t))
     end
 
-    # Two off-diagonal tiles with different scales built on the device equal the CPU container (Float32 runs everywhere).
+    # Two off-diagonal tiles with different scales built on the device equal the CPU container.
     @testset "tiles with different scales on the device, $T, uplo=$uplo" for T in backend_types(AT, (Float32, Float64)),
             uplo in test_flags(:uplo, ('L', 'U'))
         A = ones(T, 6, 6)

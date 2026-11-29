@@ -46,8 +46,7 @@ function _tmp_skip(kind, n, P, S, scaled)
 end
 
 cpu_wanted() && @testset "TransposedMixedPrec [CPU]" begin
-    # Each element is the container's at the swapped index, exactly; n = 13 is one leaf, two or three levels.
-    # adjoint is transpose for these real containers: one check per case.
+    # Each element is the container's at the swapped index, exactly; adjoint is transpose for these real containers.
     @testset "$S input, $(nameof(kind))$(uplo === nothing ? "" : " uplo=$uplo"), n=$n, precisions=$P$(scaled ? ", scaled" : "")" for
             (kind, uplo) in _TMP_KINDS, n in test_values(:n, (1, 13)), P in test_precisions(_TMP_PRECISIONS),
             S in test_types((Float16, Float32, Float64)), scaled in (false, true)

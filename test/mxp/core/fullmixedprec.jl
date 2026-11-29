@@ -97,11 +97,11 @@ cpu_wanted() && @testset "FullMixedPrec [CPU]" begin
     end
 end
 
-# Each GPU backend: every input type and precision list, equal to the CPU result.
+# On each GPU backend: built, stored and read back on the device.
 @testset "FullMixedPrec [$name]" for (name, AT, _) in filter(b -> b[1] != "CPU", MXP_BACKENDS)
     f64 = supports_float64(AT)
 
-    # Float64 cases need Float64 on the device.
+    # Every input type and precision list, equal to the CPU result; Float64 cases need Float64 on the device.
     @testset "$T input, n=$n, precisions=$P" for T in test_types((Float16, Float32, Float64)), n in test_values(:n, (5, 13); valid=_full_valid),
             P in test_precisions((DataType[Float32], DataType[Float16, Float32], DataType[Float16, Float16, Float32],
                                   DataType[Float16, Float32, Float64]))
@@ -117,7 +117,7 @@ end
         @test Array(R) == reconstruct_matrix(FullMixedPrec(A; precisions=P))
     end
 
-    # Scaled off-diagonal blocks of two levels built on the device equal the CPU container, scales too (Float32 runs everywhere).
+    # Scaled off-diagonal blocks of two levels built on the device equal the CPU container, scales too.
     @testset "scaled off-diagonal blocks of two levels, $T leaf" for T in backend_types(AT, (Float32,))
         A = _full_two_levels(T)
         P = DataType[Float16, Float16, T]

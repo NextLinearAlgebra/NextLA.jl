@@ -22,6 +22,9 @@ _reclu_backward_error(L, U, A0) =
 # Float16's bound on it, 8 sqrt(k) u (mxp_tol): lu_ratio's 30 n u passes any O(1) error in Float16 from n = 34 on.
 _reclu_f16_tol(k) = 8 * sqrt(max(k, 1)) * eps(Float16) / 2
 
+# The info of the ZeroPivotException that f(A, bs) throws: 0 if none, -1 for another exception.
+_reclu_zero_pivot_info(f, A, bs) = try f(A, bs); 0 catch e; e isa ZeroPivotException ? e.info : -1 end
+
 # L unit lower trapezoidal and U upper trapezoidal, both packed in A.
 function _reclu_factors(A, m, n)
     k = min(m, n)
@@ -114,10 +117,10 @@ for (backend_name, ArrayType, synchronize) in available_backends()
             @test_throws ZeroPivotException NextLA.lu_recursive!(ArrayType(TF[0 1; 1 0]), 2)
             @test_throws ZeroPivotException NextLA.lu_recursive!(ArrayType(zeros(Float32, 16, 16)), 32)
             Z = Matrix(1.0f0I, 16, 16); Z[13, 13] = 0   # a zero pivot in a nested trailing block (8 + 4 + 1): info counts in the whole matrix
-            @test (try NextLA.lu_recursive!(ArrayType(copy(Z)), 4); 0 catch e; e isa ZeroPivotException ? e.info : -1 end) == 13
-            @test (try NextLA.lu_recursive_nopiv!(ArrayType(copy(Z)), 4); 0 catch e; e isa ZeroPivotException ? e.info : -1 end) == 13
+            @test _reclu_zero_pivot_info(NextLA.lu_recursive!, ArrayType(copy(Z)), 4) == 13
+            @test _reclu_zero_pivot_info(NextLA.lu_recursive_nopiv!, ArrayType(copy(Z)), 4) == 13
             W = Matrix(1.0f0I, 20, 12); W[9, 9] = 0   # tall: the trailing block of the column split
-            @test (try NextLA.lu_recursive_nopiv!(ArrayType(copy(W)), 4); 0 catch e; e isa ZeroPivotException ? e.info : -1 end) == 9
+            @test _reclu_zero_pivot_info(NextLA.lu_recursive_nopiv!, ArrayType(copy(W)), 4) == 9
         end
 
         # A wide matrix does not overrun its rows in the split.

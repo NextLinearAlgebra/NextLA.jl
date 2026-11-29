@@ -33,6 +33,7 @@ true
 ```
 """
 function potrf_batched!(uplo::Char, A::AbstractArray{T,3}) where {T}
+    uplo = uppercase(uplo)   # flags in either case, as BLAS and LAPACK take them
     backend = KernelAbstractions.get_backend(A)
     backend isa KernelAbstractions.CPU || throw(ArgumentError("NextLA.potrf_batched! has no generic non-CPU implementation; use a backend wrapper"))
     size(A, 1) == size(A, 2) ||

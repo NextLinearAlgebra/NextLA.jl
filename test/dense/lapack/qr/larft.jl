@@ -25,10 +25,10 @@ function _larft_ratio(direct, storev, W, tau, Tm, n, k)
     return Float64(opnorm(Hc - H, 1) / (n * opnorm(H, 1) * big(eps(real(eltype(W))))))
 end
 
-# V with junk outside the reflectors (LAPACK does not read it) and Householder τ = 2/‖v‖².
 # k reflectors of length n: a given --n, --k pair needs 1 ≤ k ≤ n.
 _larft_valid(n, k) = 1 <= k <= n || "needs 1 ≤ k ≤ n"
 
+# V with junk outside the reflectors (LAPACK does not read it), W as read, and Householder τ = 2/‖v‖².
 function _larft_inputs(T, direct, storev, n, k)
     V = 3 .* randn(T, storev == 'C' ? (n, k) : (k, n))
     W = _larft_structured(direct, storev, V, n, k)
@@ -39,19 +39,21 @@ end
 for (backend_name, ArrayType, synchronize) in available_backends()
     @testset "LARFT [$backend_name]" begin
         # H = I - V T Vᴴ is the product of the reflectors; the unused triangle of T is left alone.
-        @testset "$T, direct=$direct, storev=$storev" for T in backend_types(ArrayType, (Float16, TEST_TYPES...)), (direct, storev) in (('F', 'C'), ('F', 'R'), ('B', 'R'))
+        @testset "$T, direct=$direct, storev=$storev" for T in backend_types(ArrayType, (Float16, TEST_TYPES...)),
+                (direct, storev) in (('F', 'C'), ('F', 'R'), ('B', 'R'))
             for (n, k) in test_cases((:n, :k), ((1, 1), (5, 3), (10, 4), (20, 8), (33, 33), (40, 7)); valid = _larft_valid)
                 V, W, tau = _larft_inputs(T, direct, storev, n, k)
                 Td = ArrayType(fill(T(7), k, k))
                 NextLA.larft!(direct, storev, n, k, ArrayType(V), ArrayType(tau), Td)
                 synchronize(Td)
                 Tm = Array(Td)
+                unused = direct == 'F' ? (X -> tril(X, -1)) : (X -> triu(X, 1))   # the triangle T does not use
                 @test _larft_ratio(direct, storev, W, tau, Tm, n, k) <= LAPACK_TEST_THRESHOLD
-                @test (direct == 'F' ? tril(Tm, -1) : triu(Tm, 1)) == (direct == 'F' ? tril(fill(T(7), k, k), -1) : triu(fill(T(7), k, k), 1))
+                @test unused(Tm) == unused(fill(T(7), k, k))
             end
         end
 
-        # Backward and columnwise is wrong (source issue B35).
+        # Backward and columnwise is wrong (B35).
         @testset "$T, direct=B, storev=C" for T in backend_types(ArrayType, (Float16, TEST_TYPES...))
             for (n, k) in test_cases((:n, :k), ((10, 4), (40, 7)); valid = _larft_valid)
                 V, W, tau = _larft_inputs(T, 'B', 'C', n, k)
@@ -91,6 +93,25 @@ for (backend_name, ArrayType, synchronize) in available_backends()
             NextLA.larft!('F', storev, ArrayType(V), ArrayType(tau), T2)
             @test Array(T1) == Array(T2)
             @test_throws ArgumentError NextLA.larft!('F', storev, ArrayType(V), ArrayType(tau[1:3]), T2)
+        end
+
+        @testset "lowercase flags give the same result; bad direct or storev is refused" begin
+            T = supports_float64(ArrayType) ? Float64 : Float32
+            for (direct, storev) in (('F', 'C'), ('F', 'R'), ('B', 'R'))
+                V, _, tau = ArrayType.(_larft_inputs(T, direct, storev, 10, 4))
+                a, b, c, d = (ArrayType(zeros(T, 4, 4)) for _ in 1:4)
+                NextLA.larft!(direct, storev, 10, 4, V, tau, a)
+                NextLA.larft!(lowercase(direct), lowercase(storev), 10, 4, V, tau, b)
+                NextLA.larft!(direct, storev, V, tau, c)
+                NextLA.larft!(lowercase(direct), lowercase(storev), V, tau, d)
+                @test Array(b) == Array(a) && Array(d) == Array(c)
+            end
+            V, _, tau = ArrayType.(_larft_inputs(T, 'F', 'C', 10, 4))
+            Td = ArrayType(zeros(T, 4, 4))
+            @test_throws "direct must be" NextLA.larft!('X', 'C', 10, 4, V, tau, Td)
+            @test_throws "storev must be" NextLA.larft!('F', 'X', 10, 4, V, tau, Td)
+            @test_throws "direct must be" NextLA.larft!('X', 'C', V, tau, Td)
+            @test_throws "storev must be" NextLA.larft!('F', 'X', V, tau, Td)
         end
     end
 end

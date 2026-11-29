@@ -22,6 +22,21 @@ export recgemm!
 # per feature, and that method arrives with it. This file is the dense half and
 # depends on nothing above it.
 
+# A transposed (for a real type, also an adjoint) operand as a BLAS flag on its parent.
+_gemm_flag(X::Union{Transpose{<:Real}, Adjoint{<:Real}}) = ('T', parent(X))
+_gemm_flag(X::AbstractMatrix) = ('N', X)
+
+# Metal and oneAPI refuse gemmEx! (B50). There a Float16 x Float16 product is formed in Float32 instead: the
+# operands widened (exact), one Float32 gemm!, C rounded once on store -- the sums gemmEx! gives elsewhere.
+function _half_gemm_widened!(tA::Char, tB::Char, alpha, A, B, beta, C)
+    # alpha = 0 reads neither A nor B (an Inf there would give 0 * Inf = NaN), as gemmEx! on the CPU
+    iszero(alpha) && return iszero(beta) ? fill!(C, zero(eltype(C))) : (C .= Float32(beta) .* C)
+    W = eltype(C) === Float32 ? C : iszero(beta) ? similar(C, Float32) : Float32.(C)
+    gemm!(tA, tB, Float32(alpha), Float32.(A), Float32.(B), Float32(beta), W)
+    W === C || (C .= W)
+    return C
+end
+
 # The compute type is stated rather than inferred. Inferred from the storage,
 # a Float16 triple would accumulate in Float16.
 # Float32 is the accumulation _tensor_core_gemm_supported blesses for Float16
@@ -37,7 +52,11 @@ function _gemm_dispatch!(alpha, A::AbstractMatrix, B::AbstractMatrix, beta, C::A
     if TA == TB == TC && TC in (Float32, Float64, ComplexF32, ComplexF64)
         gemm!(C, A, B, TC(alpha), TC(beta))
     elseif TA == Float16 && TB == Float16 && TC in (Float16, Float32)
-        gemmEx!('N', 'N', alpha, A, B, beta, C; compute_type=Float32)
+        _half_gemm_ok(C) || return _half_gemm_widened!('N', 'N', alpha, A, B, beta, C)   # Metal, oneAPI (B50)
+        # A transposed operand goes to gemmEx! as a 'T' flag on its parent: the vendor methods take plain arrays
+        # only (B48: a transposed Float16 CuArray block had no CUDA method), and cuBLAS and rocBLAS transpose natively.
+        (tA, A), (tB, B) = _gemm_flag(A), _gemm_flag(B)
+        gemmEx!(tA, tB, alpha, A, B, beta, C; compute_type=Float32)
     else
         # Converting the operands to the destination type first throws away
         # precision the destination never needed to lose: Float32 operands into
@@ -65,6 +84,7 @@ function _gemm_dispatch!(alpha, A::AbstractMatrix, B::AbstractMatrix, beta, C::A
             end
             # Accumulate in at least Float32: BFloat16 and Float8 carry too few
             # bits to hold a running sum, as Float16 does.
+            _half_gemm_ok(C) || return _half_gemm_widened!('N', 'N', alpha, A, B, beta, C)   # Metal, oneAPI (B50)
             gemmEx!('N', 'N', alpha, A, B, beta, C;
                     compute_type=promote_type(W, Float32))
         end
@@ -79,7 +99,8 @@ method does not recurse: it makes one GEMM call, chosen by element type.
 
 - Same-type `Float32`, `Float64`, `ComplexF32` or `ComplexF64`: [`gemm!`](@ref).
 - `Float16` `A` and `B` into a `Float16` or `Float32` `C`: [`gemmEx!`](@ref)
-  with a `Float32` sum.
+  with a `Float32` sum. On Metal and oneAPI, which have no `gemmEx!`, the same
+  sum comes from one `Float32` [`gemm!`](@ref) on widened copies.
 - Other mixes: when `C` is at least as wide as `A` and `B`, the operands are
   widened to `eltype(C)` and passed to `gemm!`. Otherwise `gemmEx!` sums in at
   least `Float32` and rounds once on store. On a GPU, when `C` is narrower

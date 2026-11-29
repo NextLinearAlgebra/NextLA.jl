@@ -49,7 +49,8 @@ function _syrk_half_tri!(uplo::Char, alpha, A, beta, C)
 end
 
 _syrk_half_gemm!(alpha, A, B, beta, C) =
-    gemmEx!('N', 'T', alpha, A, B, beta, C; compute_type=Float32)
+    _half_gemm_ok(C) ? gemmEx!('N', 'T', alpha, A, B, beta, C; compute_type=Float32) :
+                       _half_gemm_widened!('N', 'T', alpha, A, B, beta, C)   # Metal, oneAPI (B50)
 
 function _syrk_dispatch!(
     op::Symbol,
@@ -177,6 +178,7 @@ function recsyrk!(
     alpha::Number, A::AbstractMatrix, beta::Number, C::AbstractMatrix, threshold::Int=256;
     uplo::Char='L'
 )
+    uplo = uppercase(uplo)   # flags in either case, as BLAS and LAPACK take them
     uplo in ('L', 'U') || throw(ArgumentError("uplo must be 'L' or 'U', got '$uplo'"))
     isempty(C) && (size(A, 1) == size(C, 1) == size(C, 2) ||
         throw(DimensionMismatch("recsyrk!: A has $(size(A, 1)) rows, C is $(size(C, 1))×$(size(C, 2))")); return C)   # n = 0: nothing to update

@@ -31,7 +31,7 @@ for (backend_name, ArrayType, synchronize) in available_backends()
         # Tall, wide and small shapes, block sizes 1 to larger than n; Float16 also far from 1 (squares summed in Float32, B37).
         @testset "$T, ib=$ib, scale=$sc" for T in backend_types(ArrayType, (Float16, TEST_TYPES...)), ib in test_values(:ib, (1, 3, 8, 40)),
                 sc in (T === Float16 ? (1, 1e-4, 2e2) : (1,))
-            T === Float16 && backend_name != "CPU" && VERSION >= v"1.11" && continue   # below
+            T === Float16 && backend_name != "CPU" && VERSION >= v"1.11" && continue   # B40, pinned below
             for (m, n) in test_cases((:m, :n), ((1, 1), (5, 1), (1, 5), (20, 7), (7, 20), (48, 33)))
                 A1, A2 = T(sc) .* (triu(randn(T, n, n)) + T(2) * I), T(sc) .* randn(T, m, n)
                 a1, a2, Td = ArrayType(copy(A1)), ArrayType(copy(A2)), ArrayType(zeros(T, ib, n))
@@ -43,13 +43,13 @@ for (backend_name, ArrayType, synchronize) in available_backends()
             end
         end
 
-        # Float16 on a GPU from Julia 1.11 falls back to scalar indexing (source issue B40; 1.10 works).
+        # Float16 on a GPU from Julia 1.11 falls back to scalar indexing (B40; 1.10 works).
         (backend_name == "CPU" || VERSION < v"1.11") || @testset "Float16" begin
             @test_broken (NextLA.tsqrt!(4, 5, 2, ArrayType(triu(randn(Float16, 5, 5)) + 2I), ArrayType(randn(Float16, 4, 5)),
                                         ArrayType(zeros(Float16, 2, 5)), ArrayType(zeros(Float16, 5)), ArrayType(zeros(Float16, 10))); true)
         end
 
-        # Square tiles of the size tiled QR uses (nb = 256, ib = 32) and multiples of it; Float16 on a GPU fails (B40, above).
+        # Square tiles of the size tiled QR uses (nb = 256, ib = 32) and its multiples; Float16 on a GPU is skipped (B40).
         @testset "tiles m=$m, n=$n, ib=$ib, $T" for T in backend_types(ArrayType, (Float16, Float32, Float64)),
                 (m, n, ib) in test_cases((:m, :n, :ib), ((256, 256, 32), (512, 512, 32), (1024, 1024, 32)))
             T === Float16 && backend_name != "CPU" && continue

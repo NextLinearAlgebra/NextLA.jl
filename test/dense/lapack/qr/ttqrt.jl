@@ -31,7 +31,7 @@ for (backend_name, ArrayType, synchronize) in available_backends()
         # Square tiles, block sizes 1 to larger than n; T is checked through Q; Float16 also far from 1 (B37).
         @testset "$T, ib=$ib, scale=$sc" for T in backend_types(ArrayType, (Float16, TEST_TYPES...)), ib in test_values(:ib, (1, 3, 8, 40)),
                 sc in (T === Float16 ? (1, 1e-4, 2e2) : (1,))
-            T === Float16 && backend_name != "CPU" && continue   # below
+            T === Float16 && backend_name != "CPU" && continue   # B40, pinned below
             for n in test_values(:n, (1, 5, 24, 33))
                 A1, A2 = T(sc) .* (triu(randn(T, n, n)) + T(2) * I), T(sc) .* triu(randn(T, n, n))
                 a1, a2, Td = ArrayType(copy(A1)), ArrayType(copy(A2)), ArrayType(zeros(T, ib, n))
@@ -43,13 +43,13 @@ for (backend_name, ArrayType, synchronize) in available_backends()
             end
         end
 
-        # Float16 on a GPU: the trailing update falls back to scalar indexing (source issue B40).
+        # Float16 on a GPU: the trailing update falls back to scalar indexing (B40).
         backend_name == "CPU" || @testset "Float16" begin
             @test_broken (NextLA.ttqrt!(5, 5, 2, ArrayType(triu(randn(Float16, 5, 5)) + 2I), ArrayType(triu(randn(Float16, 5, 5))),
                                         ArrayType(zeros(Float16, 2, 5)), ArrayType(zeros(Float16, 5)), ArrayType(zeros(Float16, 10))); true)
         end
 
-        # Tiles of the size tiled QR uses (nb = 256, ib = 32) and multiples of it; Float16 on a GPU fails (B40, above).
+        # Tiles of the size tiled QR uses (nb = 256, ib = 32) and its multiples; Float16 on a GPU is skipped (B40).
         @testset "tiles n=$n, ib=$ib, $T" for T in backend_types(ArrayType, (Float16, Float32, Float64)),
                 (n, ib) in test_cases((:n, :ib), ((256, 32), (512, 32), (1024, 32)))
             T === Float16 && backend_name != "CPU" && continue
@@ -62,7 +62,7 @@ for (backend_name, ArrayType, synchronize) in available_backends()
             @test orth <= LAPACK_TEST_THRESHOLD
         end
 
-        # A2 with fewer rows than columns is factored only partly (source issue B39).
+        # A2 with fewer rows than columns is factored only partly (B39).
         @testset "m < n, ib=$ib" for ib in (3, 8)
             T = supports_float64(ArrayType) ? Float64 : Float32
             m, n = 3, 7
@@ -75,6 +75,22 @@ for (backend_name, ArrayType, synchronize) in available_backends()
                 false
             end
             @test_broken ok
+        end
+
+        # Only A2's upper triangle is read, as the docstring says: junk below it changes nothing and is left (C21).
+        @testset "junk below A2's diagonal, $T, n=$n, m=$m, ib=$ib" for T in backend_types(ArrayType, (Float16, TEST_TYPES...)),
+                (n, m, ib) in test_cases((:n, nothing, :ib), ((24, 24, 8), (7, 9, 3), (256, 256, 32), (512, 512, 32)))
+            T === Float16 && backend_name != "CPU" && continue   # B40
+            n > 24 && !(T <: Union{Float32, Float64}) && continue   # big tiles in the real types, as the tile tests
+            A1, A2, J = triu(randn(T, n, n)) + T(2) * I, triu(randn(T, m, n)), tril(randn(T, m, n), -1)
+            (x1, x2, Tx), (y1, y2, Ty) = map((A2, A2 + J)) do B
+                a1, a2, Td = ArrayType(copy(A1)), ArrayType(copy(B)), ArrayType(zeros(T, ib, n))
+                NextLA.ttqrt!(m, n, ib, a1, a2, Td, ArrayType(zeros(T, n)), ArrayType(zeros(T, ib * n)))
+                synchronize(a1)
+                Array(a1), Array(a2), Array(Td)
+            end
+            @test y1 == x1 && triu(y2) == triu(x2) && Ty == Tx
+            @test tril(y2, -1) == J
         end
 
         @testset "the short form equals the long form" begin

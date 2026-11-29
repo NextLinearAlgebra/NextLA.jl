@@ -50,7 +50,6 @@ end
 
 # trmm! on every backend: every flag, every type, alpha != 1, vendor path.
 @testset "trmm! (BLAS order, over unified_rectrxm!)" begin
-    _slashes(p) = replace(p, "\\" => "/")
     @test :trmm! in names(NextLA)
     @test NextLA.trmm! !== LinearAlgebra.BLAS.trmm!
 
@@ -89,18 +88,17 @@ end
                     Ag = AT(Matrix(LowerTriangular(rand(T, 8, 8))) + Diagonal(fill(T(2), 8)))
                     Bg = AT(rand(T, 8, 3))
                     # the wrapper is generic; what it calls is the extension method
-                    @test endswith(_slashes(_method_file(unified_rectrxm!, 'L', 'L', 'N', 'N',
-                                                         T(1), 'M', Ag, Bg)), fast[name])
+                    @test endswith(_method_file(unified_rectrxm!, 'L', 'L', 'N', 'N',
+                                                T(1), 'M', Ag, Bg), fast[name])
                 end
                 # Float16 keeps the portable path.
                 Ag, Bg = AT(Matrix(LowerTriangular(rand(Float16, 8, 8))) + 2I), AT(rand(Float16, 8, 3))
-                @test endswith(_slashes(_method_file(unified_rectrxm!, 'L', 'L', 'N', 'N',
-                                                     Float16(1), 'M', Ag, Bg)), "src/dense/blas/trsm/rectrxm.jl")
+                @test endswith(_method_file(unified_rectrxm!, 'L', 'L', 'N', 'N',
+                                            Float16(1), 'M', Ag, Bg), "src/dense/blas/trsm/rectrxm.jl")
             end
         end
     end
 end
-
 
 # trmm! into a separate C: C = alpha op(A) B (or B op(A)), B untouched; C = B is in place.
 @testset "trmm! with a separate output" begin

@@ -11,7 +11,7 @@
 const GPU = CFG.gpu
 
 # ---------------------------------------------------------------------------- device helpers
-sync() = GPU ? CUDA.synchronize() : nothing
+sync() = GPU ? CUDA.device_synchronize() : nothing   # wait for every stream: NextLA's tasks run on their own
 dev(A) = GPU ? CuArray(A) : A                          # host matrix -> the benchmark device
 rnd(T, d...) = GPU ? CUDA.rand(T, d...) : rand(T, d...)
 freemem() = GPU ? (GC.gc(true); CUDA.reclaim()) : GC.gc(true)

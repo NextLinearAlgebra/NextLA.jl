@@ -8,9 +8,9 @@ _pamm_opV(op, side, storev, V) = ((side == 'L') == (storev == 'C')) == (op == 'W
 for (backend_name, ArrayType, synchronize) in available_backends()
     @testset "PAMM [$backend_name]" begin
         # Every op, side, storage and direction (l = 0; the pentagonal l > 0 is checked through parfb!).
-        @testset "$T, op=$op, $side$storev$direct" for T in backend_types(ArrayType, (Float16, TEST_TYPES...)), op in ('W', 'A'), side in test_flags(:side, ('L', 'R')),
-                storev in ('C', 'R'), direct in ('F', 'B')
-            T === Float16 && backend_name != "CPU" && VERSION >= v"1.11" && continue   # below
+        @testset "$T, op=$op, $side$storev$direct" for T in backend_types(ArrayType, (Float16, TEST_TYPES...)), op in ('W', 'A'),
+                side in test_flags(:side, ('L', 'R')), storev in ('C', 'R'), direct in ('F', 'B')
+            T === Float16 && backend_name != "CPU" && VERSION >= v"1.11" && continue   # B40, pinned below
             for (k, m, n) in test_cases((:k, :m, :n), ((1, 1, 1), (4, 7, 5), (8, 20, 13)))
                 V = randn(T, storev == 'C' ? (m, k) : (k, m))
                 A1, A2, W0 = side == 'L' ? (randn(T, k, n), randn(T, m, n), randn(T, k, n)) : (randn(T, n, k), randn(T, n, m), randn(T, n, k))
@@ -26,7 +26,7 @@ for (backend_name, ArrayType, synchronize) in available_backends()
             end
         end
 
-        # Float16 on a GPU from Julia 1.11 falls back to scalar indexing (source issue B40; 1.10 works).
+        # Float16 on a GPU from Julia 1.11 falls back to scalar indexing (B40; 1.10 works).
         (backend_name == "CPU" || VERSION < v"1.11") || @testset "Float16" begin
             ok = try
                 for op in ('W', 'A'), side in test_flags(:side, ('L', 'R')), storev in ('C', 'R')
@@ -58,6 +58,18 @@ for (backend_name, ArrayType, synchronize) in available_backends()
             for args in (('X', 'L', 'C', 'F', 4, 4, 4, 0), ('W', 'X', 'C', 'F', 4, 4, 4, 0), ('W', 'L', 'X', 'F', 4, 4, 4, 0),
                          ('W', 'L', 'C', 'X', 4, 4, 4, 0), ('W', 'L', 'C', 'F', -1, 4, 4, 0), ('W', 'L', 'C', 'F', 4, 4, 4, -1))
                 @test_throws ArgumentError NextLA.pamm!(args..., Z, Z, Z, Z)
+            end
+        end
+
+        @testset "lowercase flags give the same result" begin
+            T = supports_float64(ArrayType) ? Float64 : Float32
+            for op in ('W', 'A'), side in test_flags(:side, ('L', 'R')), storev in ('C', 'R'), direct in ('F', 'B')
+                V = ArrayType(randn(T, storev == 'C' ? (7, 4) : (4, 7)))
+                A1, A2, W0 = side == 'L' ? (randn(T, 4, 5), randn(T, 7, 5), randn(T, 4, 5)) : (randn(T, 5, 4), randn(T, 5, 7), randn(T, 5, 4))
+                (a1, b1), (a2, b2), (w, x) = ((ArrayType(copy(A)) for _ in 1:2) for A in (A1, A2, W0))
+                NextLA.pamm!(op, side, storev, direct, size(A2)..., 4, 0, a1, a2, V, w)
+                NextLA.pamm!(lowercase.((op, side, storev, direct))..., size(A2)..., 4, 0, b1, b2, V, x)
+                @test Array(x) == Array(w) && Array(b2) == Array(a2)
             end
         end
     end

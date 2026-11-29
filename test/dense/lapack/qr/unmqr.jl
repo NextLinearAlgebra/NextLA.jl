@@ -2,7 +2,7 @@
 
 test_params(m = "rows of C", n = "columns of C", ib = "inner block size")   # the number options it takes (--params)
 
-# A geqrt! factor of an nq×k panel with block size ib, and its Q formed exactly from the block reflectors (or in Float64 for big tiles).
+# A geqrt! factor of an nq×k panel with block size ib, and its Q formed from the blocks in BigFloat (or Float64 for big tiles).
 function _unmqr_panel(T, nq, k, ib; wide = big)
     F, Tm = randn(T, nq, k), zeros(T, ib, k)
     NextLA.geqrt!(nq, k, ib, F, Tm, zeros(T, k), zeros(T, ib * k))
@@ -30,7 +30,8 @@ end
 for (backend_name, ArrayType, synchronize) in available_backends()
     @testset "UNMQR [$backend_name]" begin
         # Both sides and trans, square and rectangular C, k = 1, 5 and the whole order, ib = 1 to 32.
-        @testset "$T, side=$side, trans=$trans" for T in backend_types(ArrayType, TEST_TYPES), side in test_flags(:side, ('L', 'R')), trans in test_flags(:trans, ('N', 'C'))
+        @testset "$T, side=$side, trans=$trans" for T in backend_types(ArrayType, TEST_TYPES),
+                side in test_flags(:side, ('L', 'R')), trans in test_flags(:trans, ('N', 'C'))
             for (m, n) in test_cases((:m, :n), ((1, 1), (5, 1), (1, 5), (33, 20), (20, 33), (64, 64))), ib in test_values(:ib, (1, 3, 8, 32))
                 nq = side == 'L' ? m : n
                 for k in unique((1, min(5, nq), nq))
@@ -44,21 +45,21 @@ for (backend_name, ArrayType, synchronize) in available_backends()
             end
         end
 
-        # Float16: the CPU is checked; on a GPU larfb! falls back to scalar indexing (source issue B36).
+        # Float16: the CPU is checked; on a GPU larfb! falls back to scalar indexing (B36).
         @testset "Float16, side=$side, trans=$trans" for side in test_flags(:side, ('L', 'R')), trans in test_flags(:trans, ('N', 'C'))
             F, Tm, Q = _unmqr_panel(Float16, 20, 7, 3)
             C0 = side == 'L' ? randn(Float16, 20, 9) : randn(Float16, 9, 20)
             Cd = ArrayType(copy(C0))
-            run() = NextLA.unmqr!(side, trans, size(C0)..., 7, 3, ArrayType(F), 20, ArrayType(Tm), Cd, ArrayType(zeros(Float16, 9, 3)))
+            apply_q!() = NextLA.unmqr!(side, trans, size(C0)..., 7, 3, ArrayType(F), 20, ArrayType(Tm), Cd, ArrayType(zeros(Float16, 9, 3)))
             if backend_name == "CPU"
-                run()
+                apply_q!()
                 @test _unmqr_ratio(Cd, side, trans, Q, C0) <= LAPACK_TEST_THRESHOLD
             else
-                @test_broken (run(); true)
+                @test_broken (apply_q!(); true)
             end
         end
 
-        # Tiles of the size tiled QR uses (nb = 256, ib = 32) and multiples of it, Q in Float64; Float16 on a GPU fails (B36, above).
+        # Tiles of the size tiled QR uses (nb = 256, ib = 32) and its multiples, Q in Float64; Float16 on a GPU is skipped (B36).
         @testset "tile m=$m, n=$n, ib=$ib, $T, side=$side" for T in backend_types(ArrayType, (Float16, Float32, Float64)),
                 (m, n, ib) in test_cases((:m, :n, :ib), ((256, 256, 32), (512, 512, 32), (1024, 1024, 32))), side in test_flags(:side, ('L', 'R'))
             T === Float16 && backend_name != "CPU" && continue
@@ -129,6 +130,21 @@ for (backend_name, ArrayType, synchronize) in available_backends()
             @test_throws ArgumentError NextLA.unmqr!('L', 'N', -1, 6, 4, 2, Fd, 10, Td, Cd, w)
             @test_throws ArgumentError NextLA.unmqr!('L', 'N', 10, 6, -1, 2, Fd, 10, Td, Cd, w)
             @test_throws ArgumentError NextLA.unmqr!('L', 'N', 10, 6, 4, 2, Fd, 5, Td, Cd, w)
+        end
+
+        @testset "lowercase flags give the same result" begin
+            T = supports_float64(ArrayType) ? Float64 : Float32
+            F, Tm, _ = _unmqr_panel(T, 10, 4, 2)
+            F, Tm = ArrayType(F), ArrayType(Tm)
+            for side in test_flags(:side, ('L', 'R')), trans in test_flags(:trans, ('N', 'C', 'T'))
+                C0 = side == 'L' ? randn(T, 10, 6) : randn(T, 6, 10)
+                a, b, c, d = (ArrayType(copy(C0)) for _ in 1:4)
+                NextLA.unmqr!(side, trans, size(C0)..., 4, 2, F, 10, Tm, a, ArrayType(zeros(T, 6, 2)))
+                NextLA.unmqr!(lowercase(side), lowercase(trans), size(C0)..., 4, 2, F, 10, Tm, b, ArrayType(zeros(T, 6, 2)))
+                NextLA.unmqr!(side, trans, F, Tm, c)
+                NextLA.unmqr!(lowercase(side), lowercase(trans), F, Tm, d)
+                @test Array(b) == Array(a) && Array(d) == Array(c)
+            end
         end
     end
 end

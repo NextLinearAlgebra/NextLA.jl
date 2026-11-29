@@ -36,7 +36,8 @@ routine to choose and how they work; the [API reference](@ref "Dense core") docu
 
 In-place routines (names ending in `!`) overwrite their inputs and follow the BLAS/LAPACK argument
 conventions: the character flags `side` (`'L'` or `'R'`), `uplo` (`'L'` or `'U'`), `trans`
-(`'N'`, `'T'` or `'C'`) and `diag` (`'N'` or `'U'`). Which backend runs which routine, and
+(`'N'`, `'T'` or `'C'`) and `diag` (`'N'` or `'U'`). The flags are accepted in either case
+(`'l'` is the same as `'L'`). Which backend runs which routine, and
 with which element types, is on [Backends and GPUs](@ref).
 
 ## How the recursive routines work

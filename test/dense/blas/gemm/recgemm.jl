@@ -157,3 +157,19 @@ cpu_wanted() && @testset "$TA, $TB -> narrower $TC keeps the operands' digits" f
     NextLA.recgemm!(1.0, reshape(TA[1 + s, -1], 1, 2), ones(TB, 2, 1), 0.0, C)
     @test C[1] == TC(s)
 end
+
+# The Float16 path on Metal and oneAPI (B50), checked on the CPU: partial sums pass floatmax(Float16), the result is 0.
+cpu_wanted() && @testset "_half_gemm_widened! into $TC, tB=$tB, beta=$beta" for TC in (Float16, Float32), tB in ('N', 'T'), beta in (0.0, 0.5)
+    A, B = fill(Float16(200), 16, 200), Float16[fill(4, 100, 16); fill(-4, 100, 16)]
+    C0 = beta == 0 ? fill(TC(NaN), 16, 16) : TC.(rand(-8:8, 16, 16))
+    C = copy(C0)
+    @test NextLA._half_gemm_widened!('N', tB, 1.0, A, tB == 'N' ? B : copy(B'), beta, C) === C
+    @test Float64.(C) == Float64.(A) * Float64.(B) .+ (beta == 0 ? 0.0 : beta .* Float64.(C0))
+end
+
+# alpha = 0 on that path reads neither A nor B: an Inf in A leaves beta C (B16 is the cuBLAS case).
+cpu_wanted() && @testset "_half_gemm_widened! with alpha = 0, $TC, beta=$beta" for TC in (Float16, Float32), beta in (0.0, 0.5)
+    A = fill(Float16(Inf), 4, 3); C0 = TC.(rand(-8:8, 4, 4)); C = copy(C0)
+    @test NextLA._half_gemm_widened!('N', 'N', 0.0, A, ones(Float16, 3, 4), beta, C) === C
+    @test C == TC.(beta .* C0)
+end

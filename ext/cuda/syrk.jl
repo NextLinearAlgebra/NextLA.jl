@@ -15,6 +15,8 @@ function NextLA.syrk!(uplo::Char,
                       A::CUDA.StridedCuMatrix{<:Any},
                       beta,
                       C::CUDA.StridedCuMatrix{<:Any})
+    uplo, trans = uppercase(uplo), uppercase(trans)   # flags in either case, as BLAS and LAPACK take them
+    trans in ('N', 'T', 'C') || throw(ArgumentError("Unsupported transpose flag `$trans`"))   # the vendor wrapper reads any other as 'T'
     if _rowstrided(A) || _rowstrided(C)
         Cc = _contig(C)
         CUBLAS.syrk!(uplo, trans, alpha, _contig(A), beta, Cc)
@@ -30,6 +32,7 @@ function NextLA.syrk_batched!(uplo::Char,
                               A::AbstractVector{<:CUDA.CuArray{<:Any,2}},
                               beta,
                               C::AbstractVector{<:CUDA.CuArray{<:Any,2}})
+    uplo, trans = uppercase(uplo), uppercase(trans)   # flags in either case, as BLAS and LAPACK take them
     @warn "syrk_batched! has no native batched SYRK here; looping syrk!" backend = "CUDA" layout = :pointer
     return NextLA._syrk_batched_fallback!(uplo, trans, alpha, A, beta, C)
 end
@@ -40,6 +43,7 @@ function NextLA.syrk_batched!(uplo::Char,
                               A::CUDA.StridedCuArray{<:Any,3},
                               beta,
                               C::CUDA.StridedCuArray{<:Any,3})
+    uplo, trans = uppercase(uplo), uppercase(trans)   # flags in either case, as BLAS and LAPACK take them
     @warn "syrk_batched! has no native batched SYRK here; looping syrk!" backend = "CUDA" layout = :strided
     return NextLA._syrk_batched_fallback!(uplo, trans, alpha, A, beta, C)
 end

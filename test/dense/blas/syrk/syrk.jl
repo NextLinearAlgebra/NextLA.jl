@@ -1,4 +1,4 @@
-# syrk!, syrk_batched! (src/dense/blas/syrk/syrk_dispatch.jl, syrk_batched.jl); B22-B25 untested.
+# syrk!, syrk_batched! (src/dense/blas/syrk/syrk_dispatch.jl, syrk_batched.jl, ext/*/syrk.jl); B22 and B23 untested, B25 skipped on CUDA.
 
 test_params(n = "order of C", k = "columns of A", batch = "matrices in a batch")   # the number options it takes (--params)
 
@@ -21,7 +21,7 @@ function _syrk_block_ratio(C, uplo, trans, α, A, β, C0, I, J; eps)
 end
 
 for (name, AT, sync) in backends
-    # Metal has no SYRK; its non-MPS path writes the whole square (KNOWN_ISSUES.md).
+    # Metal has no SYRK: its syrk! is a GEMM and writes the whole square (ext/metal/syrk.jl).
     metal = name == "Metal"
 
     @testset "SYRK [$name]" begin
@@ -120,11 +120,22 @@ for (name, AT, sync) in backends
         @testset "rejects bad arguments" begin
             Ad, Cd = AT(rand(Float32, 2, 3)), AT(rand(Float32, 2, 2))
             @test_throws ArgumentError NextLA.syrk!('X', 'N', 1f0, Ad, 0f0, Cd)
+            @test_throws "Unsupported transpose flag" NextLA.syrk!('L', 'X', 1f0, Ad, 0f0, Cd)   # was read as 'T'
             @test_throws DimensionMismatch NextLA.syrk!('L', 'N', 1f0, Ad, 0f0, AT(rand(Float32, 3, 2)))
             @test_throws DimensionMismatch NextLA.syrk!('L', 'N', 1f0, Ad, 0f0, AT(rand(Float32, 3, 3)))
         end
 
-        # Native batched SYRK: AMDGPU in both layouts, oneAPI strided; elsewhere it warns and loops.
+        # Flags in either case, as BLAS takes them (Metal read 'n' as a transpose).
+        @testset "lowercase flags, uplo=$uplo, trans=$trans" for uplo in test_flags(:uplo, ('L', 'U')), trans in test_flags(:trans, ('N', 'T'))
+            A = AT(trans == 'N' ? rand(Float32, 5, 3) : rand(Float32, 3, 5))
+            C0 = rand(Float32, 5, 5)
+            Cu, Cl = AT(copy(C0)), AT(copy(C0))
+            NextLA.syrk!(uplo, trans, 2f0, A, 3f0, Cu)
+            NextLA.syrk!(lowercase(uplo), lowercase(trans), 2f0, A, 3f0, Cl)
+            @test Array(Cl) == Array(Cu)
+        end
+
+        # Native batched SYRK: AMDGPU in both layouts, oneAPI strided; elsewhere it warns and falls back.
         warns_pointer = name != "AMDGPU"
         warns_strided = !(name in ("AMDGPU", "oneAPI"))
         batched!(warns, args...) = warns ?
@@ -170,7 +181,15 @@ for (name, AT, sync) in backends
             end
         end
 
-        # An empty strided batch comes back as it is, on every backend (B51: AMDGPU, oneAPI and Metal read member 1).
+        metal || @testset "syrk_batched!: lowercase flags" begin
+            As = [AT(rand(Float32, 5, 3)) for _ in 1:2]; C0 = [rand(Float32, 5, 5) for _ in 1:2]
+            Cu, Cl = [AT(copy(C)) for C in C0], [AT(copy(C)) for C in C0]
+            batched!(warns_pointer, 'L', 'N', 2f0, As, 3f0, Cu)
+            batched!(warns_pointer, 'l', 'n', 2f0, As, 3f0, Cl)
+            @test all(Array(Cl[i]) == Array(Cu[i]) for i in 1:2)
+        end
+
+        # An empty strided batch comes back as it is, on every backend (B51, fixed: AMDGPU, oneAPI and Metal read member 1).
         @testset "syrk_batched!: an empty strided batch" begin
             C3d = AT(zeros(Float32, 5, 5, 0))
             @test Base.CoreLogging.with_logger(Base.CoreLogging.NullLogger()) do

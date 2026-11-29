@@ -38,6 +38,7 @@ Implemented with Julia internal functions for matrix multiplication
 - 'work': dimension (ldwork, k)
 """
 function larfb!(side::Char, trans::Char, direct::Char, storev::Char, m::Integer, n::Integer, k::Integer, V::AbstractMatrix{T}, ldv::Integer, T_mat::AbstractMatrix{T}, C::AbstractMatrix{T}, work::AbstractMatrix{T}) where {T}
+    side, trans, direct, storev = uppercase(side), uppercase(trans), uppercase(direct), uppercase(storev)   # flags in either case, as BLAS and LAPACK take them
     if m <= 0 || n <= 0 || k <= 0
         return
     end
@@ -204,6 +205,7 @@ true
 ```
 """
 function larfb!(side::Char, trans::Char, direct::Char, storev::Char, V::AbstractMatrix{T}, T_mat::AbstractMatrix{T}, C::AbstractMatrix{T}) where {T}
+    side, trans, direct, storev = uppercase(side), uppercase(trans), uppercase(direct), uppercase(storev)   # flags in either case, as BLAS and LAPACK take them
     # Determine dimensions
     m, n = size(C)
     k = size(T_mat, 1)

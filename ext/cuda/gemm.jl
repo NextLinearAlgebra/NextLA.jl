@@ -484,11 +484,14 @@ function NextLA.gemmEx!(transA::Char,
 
     m, n, k, lda, ldb, ldc = NextLA._gemm_dims(transA, transB, A, B, C)
     scalar_type = _cublas_scalar_type(compute_type)
+    # Inside NextLA._with_tf32 (the mixed-precision LU), a Float32 x Float32 product may use TF32 tensor cores.
+    compute = (compute_type == Float32 && eltype(A) == eltype(B) == eltype(C) == Float32 && NextLA._tf32_on()) ?
+        CUBLAS.CUBLAS_COMPUTE_32F_FAST_TF32 : _cublas_compute_type(compute_type)
 
     CUBLAS.cublasGemmEx(
         CUBLAS.handle(), transA, transB, m, n, k, CUDA.CuRef{scalar_type}(alpha),
         A, eltype(A), lda, B, eltype(B), ldb, CUDA.CuRef{scalar_type}(beta),
-        C, eltype(C), ldc, _cublas_compute_type(compute_type), CUBLAS.CUBLAS_GEMM_DEFAULT,
+        C, eltype(C), ldc, compute, CUBLAS.CUBLAS_GEMM_DEFAULT,
     )
     return C
 end
@@ -514,8 +517,8 @@ end
 # TF32 over a pointer batch. Without this method the generic
 # _gemm_compute_batched_ptrs!(::TF32, ...) throws "TF32 GEMM is supported only
 # on CUDA" -- on CUDA. The other two TF32 modes were overridden here and this
-# one was not, so TLR's compressed accumulation, which passes the caller's mode
-# straight through to precision_gemm_batched_ptrs!, could not use TF32 at all.
+# one was not, so a caller passing its mode straight through to
+# precision_gemm_batched_ptrs! could not use TF32 at all.
 function NextLA._gemm_compute_batched_ptrs!(::NextLA.TF32, transA, transB, alpha,
                                             Aptrs::CUDA.CuArray, Aref::AbstractMatrix,
                                             Bptrs::CUDA.CuArray, Bref::AbstractMatrix,
@@ -600,10 +603,13 @@ end
 function _cublas_gemm!(tA, tB, alpha, A, B, beta, C)
     if _rowstrided(A) || _rowstrided(B) || _rowstrided(C)
         Cc = _contig(C)
-        CUBLAS.gemm!(tA, tB, alpha, _contig(A), _contig(B), beta, Cc)
+        _cublas_gemm!(tA, tB, alpha, _contig(A), _contig(B), beta, Cc)
         Cc === C || (C .= Cc)
         return C
     end
+    # Inside NextLA._with_tf32 a Float32 GEMM goes through gemmEx!, which then picks TF32.
+    NextLA._tf32_on() && eltype(C) == eltype(A) == eltype(B) == Float32 &&
+        return NextLA.gemmEx!(tA, tB, alpha, A, B, beta, C; compute_type=Float32)
     return CUBLAS.gemm!(tA, tB, alpha, A, B, beta, C)
 end
 
@@ -637,16 +643,18 @@ end
 # buffer. Only that case goes to cuBLAS; every other call keeps mul!, and operands that really
 # overlap still reach mul!, which refuses them. Float32 already goes to cuBLAS in every case (method
 # above), so this covers Float16, Float64, ComplexF32 and ComplexF64.
+# Float16 goes to cuBLAS on every call, shared buffer or not: mul! sums Float16 in Float16 (CUDA.jl's
+# gemmExComputeType picks CUBLAS_COMPUTE_16F), where the library's rule is Float32 sums (gemmEx!, compute 32F).
 function NextLA.gemm!(C::CUDA.StridedCuMatrix{T}, A::AbstractMatrix{T}, B::AbstractMatrix{T},
                       alpha::Number, beta::Number) where {T<:Union{Float16,Float64,ComplexF32,ComplexF64}}
     Am, tA = _untrans(A)
     Bm, tB = _untrans(B)
-    if Am isa CUDA.StridedCuMatrix && Bm isa CUDA.StridedCuMatrix &&
-       (Base.mightalias(C, Am) || Base.mightalias(C, Bm)) && !_may_overlap(C, Am) && !_may_overlap(C, Bm)
-        # Float16 accumulates in Float32 here (cublasGemmEx, compute 32F), where mul! would accumulate in
-        # Float16 (CUBLAS_COMPUTE_16F): more accurate, and the same as the library's other Float16 recursions.
-        T == Float16 && return NextLA.gemmEx!(tA, tB, 1f0 * alpha, Am, Bm, 1f0 * beta, C; compute_type=Float32)
-        return _cublas_gemm!(tA, tB, T(alpha), Am, Bm, T(beta), C)
+    if Am isa CUDA.StridedCuMatrix && Bm isa CUDA.StridedCuMatrix
+        shared = Base.mightalias(C, Am) || Base.mightalias(C, Bm)
+        # Operands that really overlap the output are left to mul!, which refuses them.
+        apart = !(Base.mightalias(C, Am) && _may_overlap(C, Am)) && !(Base.mightalias(C, Bm) && _may_overlap(C, Bm))
+        T == Float16 && apart && return NextLA.gemmEx!(tA, tB, 1f0 * alpha, Am, Bm, 1f0 * beta, C; compute_type=Float32)
+        shared && apart && return _cublas_gemm!(tA, tB, T(alpha), Am, Bm, T(beta), C)
     end
     return invoke(NextLA.gemm!, Tuple{AbstractMatrix,AbstractMatrix,AbstractMatrix,Number,Number}, C, A, B, alpha, beta)
 end

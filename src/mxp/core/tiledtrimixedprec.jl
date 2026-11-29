@@ -57,6 +57,7 @@ function TiledTriMixedPrec(
     _check_mixedprec_args(A, precisions)
     length(precisions) <= 2 ||
         throw(ArgumentError("precisions must hold one or two types: off-diagonal, then diagonal"))
+    uplo = uppercase(uplo)   # flags in either case, as BLAS and LAPACK take them
     uplo in ('L', 'U') || throw(ArgumentError("uplo must be 'L' or 'U'"))
     threshold >= 1 || throw(ArgumentError("threshold must be at least 1"))
     T_OffDiag, T_Diag = precisions[1], precisions[end]

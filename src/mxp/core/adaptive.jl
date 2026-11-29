@@ -54,6 +54,7 @@ function adaptive_precisions(
     n = size(A, 1)
     n == size(A, 2) || throw(DimensionMismatch("A must be square"))
     isempty(A) && throw(ArgumentError("A must not be empty"))
+    uplo = uppercase(uplo)   # flags in either case, as BLAS and LAPACK take them
     uplo in ('L', 'U', 'F') || throw(ArgumentError("uplo must be 'L', 'U' or 'F'"))
     isempty(U) && throw(ArgumentError("U must not be empty"))
     all(_is_block_precision, U) ||

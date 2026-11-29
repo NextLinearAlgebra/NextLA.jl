@@ -170,6 +170,15 @@ compete with BLAS's own threads.
 | [`lu_recursive!(A)`](@ref lu_recursive!)                     | `A::FullMixedPrec`    | unpivoted LU, in place                        |
 | [`unified_rectrxm!(side, uplo, trans, α, func, A, B)`](@ref unified_rectrxm!) | `A::FullMixedPrec`, `SymmMixedPrec`, `TriMixedPrec` | triangular solve (`'S'`) or multiply (`'M'`) |
 
+With an off-diagonal block narrower than `Float32`, [`recgemm!`](@ref) (and so the updates of
+[`lu_recursive!`](@ref)) first rounds wider operands to the block's type, each with a scale, so the
+product's error is that of the block's storage. A `Float16` block is then updated in place with
+`Float32` sums, on tensor cores on a GPU, and its scale is raised if the result overflows. On Metal
+and oneAPI, which have no mixed-type GEMM, the operands are not rounded and the product runs in
+`Float32`. When the top-level off-diagonal blocks are narrower than `Float32`, the `Float32` GEMMs of
+`recgemm!` and `lu_recursive!` may run on TF32 tensor cores on CUDA, which keeps the error at the
+level the `Float16` blocks already cost.
+
 ### Example: Cholesky, then a triangular solve
 
 ```jldoctest
@@ -181,7 +190,7 @@ S = A * A' + 1024I
 M = SymmMixedPrec(S, 'L'; precisions = DataType[Float32, Float64])
 potrf_recursive!(M)                    # M now holds the factor L
 
-L = TriMixedPrec(M)                    # view the factor as triangular, no copy
+L = TriMixedPrec(M)                    # the factor as triangular: shares M's blocks, copies their scales
 b = rand(1024, 1)
 x = unified_rectrxm!('L', 'L', 'N', 1.0, 'S', L, copy(b))   # solve L x = b
 isapprox(reconstruct_matrix(L) * x, b; rtol = 1e-6)
@@ -221,6 +230,10 @@ true
 - **Recovering a Cholesky factor.** After `potrf_recursive!(M)`, use
   `reconstruct_matrix(TriMixedPrec(M))` for the dense factor; `reconstruct_matrix(M)` would mirror
   it into both triangles.
+- **Build `TriMixedPrec(M)` after the factorization.** It shares `M`'s blocks but copies their
+  scales, so build it after the last in-place update of `M` ([`potrf_recursive!`](@ref),
+  [`recsyrk!`](@ref)). One built before reads the updated blocks with the old scales, which can be
+  far off.
 - **`TiledTriMixedPrec`** is a storage format with `precisions` of at most two types (off-diagonal
   tiles, diagonal tiles) and a `threshold` for the tile size; the recursive routines above do not
   take it.

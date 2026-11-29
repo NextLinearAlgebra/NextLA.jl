@@ -61,6 +61,7 @@ true
 """
 function parfb!(side::Char, trans::Char, direct::Char, storev::Char, m1::Integer, n1::Integer, m2::Integer, n2::Integer, k::Integer, l::Integer, 
                 A1::AbstractMatrix{T}, A2::AbstractMatrix{T}, V::AbstractMatrix{T}, T_mat::AbstractMatrix{T}, work::AbstractMatrix{T}) where {T}
+    side, trans, direct, storev = uppercase(side), uppercase(trans), uppercase(direct), uppercase(storev)   # flags in either case, as BLAS and LAPACK take them
 
     if side != 'L' && side != 'R'
         throw(ArgumentError("illegal value of side"))
@@ -102,9 +103,9 @@ function parfb!(side::Char, trans::Char, direct::Char, storev::Char, m1::Integer
         throw(ArgumentError("illegal value of l"))
     end
 
-    # Quick return if any dimension is zero
-    if m1 == 0 || n1 == 0 || n2 == 0 || k == 0
-        return 
+    # Quick return if any dimension is zero (m2 too: work is not formed then, as in LAPACK dtprfb and PLASMA core_zparfb)
+    if m1 == 0 || n1 == 0 || m2 == 0 || n2 == 0 || k == 0
+        return
     end
 
     # Define scalar constants
@@ -250,6 +251,7 @@ true
 ```
 """
 function parfb!(side::Char, trans::Char, direct::Char, storev::Char, A1::AbstractMatrix{T}, A2::AbstractMatrix{T}, V::AbstractMatrix{T}, T_mat::AbstractMatrix{T}) where {T}
+    side, trans, direct, storev = uppercase(side), uppercase(trans), uppercase(direct), uppercase(storev)   # flags in either case, as BLAS and LAPACK take them
     # Determine dimensions
     m1, n1 = size(A1)
     m2, n2 = size(A2)

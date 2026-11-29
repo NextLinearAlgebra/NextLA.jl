@@ -60,6 +60,7 @@ function SymmMixedPrec(
     precisions::Vector{DataType}
 )
     _check_mixedprec_args(A, precisions)
+    uplo = uppercase(uplo)   # flags in either case, as BLAS and LAPACK take them
     uplo in ('L', 'U') || throw(ArgumentError("uplo must be 'L' or 'U'"))
     return _triangular_mixedprec(SymmMixedPrec, A, uplo, precisions)
 end

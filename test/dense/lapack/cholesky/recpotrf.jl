@@ -1,4 +1,4 @@
-# potrf_recursive! (src/dense/lapack/cholesky/recpotrf.jl): recursive Cholesky over potrf! and recsyrk!.
+# potrf_recursive! (src/dense/lapack/cholesky/recpotrf.jl): recursive Cholesky; potrf! leaves, unified_rectrxm! panels, syrk! updates (recsyrk! for Float16).
 
 test_params(n = "order of A", block = "size where the recursion stops")   # the number options it takes (--params)
 
@@ -21,6 +21,8 @@ _recp_cw_bound(T, n) = T === Float16 ? _recp_γ(Float32, n + 1) + _RECP_F16_ROUN
 
 for (backend_name, ArrayType, synchronize) in available_backends()
     @testset "POTRF_RECURSIVE [$backend_name]" begin
+        TF = supports_float64(ArrayType) ? Float64 : Float32   # Float32 on a device without Float64 (Metal)
+
         # Factor within dpot01's ratio, other triangle unchanged; block 1 recurses to 1×1, 256 is one leaf.
         @testset "$T, uplo=$uplo, n=$n" for T in backend_types(ArrayType, (Float16, Float32, Float64)), uplo in test_flags(:uplo, ('L', 'U')), n in test_values(:n, (1, 7, 33, 100, 129))
             for bs in test_values(:block, (1, 8, 32, 256))
@@ -42,7 +44,7 @@ for (backend_name, ArrayType, synchronize) in available_backends()
             @test chol_ratio(Ad, uplo, A0; eps=eps(real(T))) <= LAPACK_TEST_THRESHOLD
         end
 
-        # Signed input of condition 100 rounded to T, where the trailing update matters (uplo inside: a new matrix each).
+        # Signed SPD input of condition 100 rounded to T, where the trailing update matters; a new matrix per uplo and block.
         has_device_potrf(backend_name) && @testset "componentwise, condition 100, $T, n=$n" for T in backend_types(ArrayType, (Float16, Float32)),
                 n in test_values(:n, (7, 33, 100, 129))
             for uplo in test_flags(:uplo, ('L', 'U')), bs in test_values(:block, (1, 8, 32))
@@ -91,37 +93,43 @@ for (backend_name, ArrayType, synchronize) in available_backends()
 
         # A view inside a larger matrix: only the view changes.
         has_device_potrf(backend_name) && @testset "a view" begin
-            T = supports_float64(ArrayType) ? Float64 : Float32
-            A0 = _recp_spd(T, 33)
-            Big = zeros(T, 40, 40)
+            A0 = _recp_spd(TF, 33)
+            Big = zeros(TF, 40, 40)
             Big[3:35, 4:36] .= A0
             Bd = ArrayType(copy(Big))
             NextLA.potrf_recursive!(view(Bd, 3:35, 4:36), 8)
             synchronize(Bd)
             B = Array(Bd)
-            @test chol_ratio(B[3:35, 4:36], 'L', A0; eps=eps(T)) <= LAPACK_TEST_THRESHOLD
+            @test chol_ratio(B[3:35, 4:36], 'L', A0; eps=eps(TF)) <= LAPACK_TEST_THRESHOLD
             outside = trues(40, 40); outside[3:35, 4:36] .= false
             @test B[outside] == Big[outside]
         end
 
         has_device_potrf(backend_name) && @testset "n = 0" begin
-            T = supports_float64(ArrayType) ? Float64 : Float32
-            @test size(NextLA.potrf_recursive!(ArrayType(zeros(T, 0, 0)), 4)) == (0, 0)
+            @test size(NextLA.potrf_recursive!(ArrayType(zeros(TF, 0, 0)), 4)) == (0, 0)
         end
 
         # PosDefException names the failing minor in the whole matrix, not in its leaf.
         has_device_potrf(backend_name) && @testset "not positive definite throws PosDefException, uplo=$uplo" for uplo in test_flags(:uplo, ('L', 'U'))
-            A0 = Matrix{supports_float64(ArrayType) ? Float64 : Float32}(I, 12, 12)
+            A0 = Matrix{TF}(I, 12, 12)
             A0[10, 10] = -1
             err = try NextLA.potrf_recursive!(ArrayType(A0), 4; uplo); nothing catch e; e end
             @test err isa PosDefException && err.info == 10
         end
 
+        # uplo in either case, as LAPACK takes it.
+        has_device_potrf(backend_name) && @testset "lowercase uplo gives the same result, uplo=$uplo" for uplo in test_flags(:uplo, ('L', 'U'))
+            S = _recp_spd(TF, 40)
+            a, b = ArrayType(copy(S)), ArrayType(copy(S))
+            NextLA.potrf_recursive!(a, 16; uplo=uplo)
+            NextLA.potrf_recursive!(b, 16; uplo=lowercase(uplo))
+            @test Array(b) == Array(a)
+        end
+
         @testset "argument errors" begin
-            T = supports_float64(ArrayType) ? Float64 : Float32
-            @test_throws ArgumentError NextLA.potrf_recursive!(ArrayType(Matrix{T}(I, 4, 4)), 0)
-            @test_throws ArgumentError NextLA.potrf_recursive!(ArrayType(Matrix{T}(I, 4, 4)); uplo='X')
-            @test_throws DimensionMismatch NextLA.potrf_recursive!(ArrayType(zeros(T, 4, 6)), 2)
+            @test_throws ArgumentError NextLA.potrf_recursive!(ArrayType(Matrix{TF}(I, 4, 4)), 0)
+            @test_throws ArgumentError NextLA.potrf_recursive!(ArrayType(Matrix{TF}(I, 4, 4)); uplo='X')
+            @test_throws DimensionMismatch NextLA.potrf_recursive!(ArrayType(zeros(TF, 4, 6)), 2)
         end
     end
 end

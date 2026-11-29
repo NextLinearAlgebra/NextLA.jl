@@ -1,6 +1,8 @@
 export syrk!
 
 @inline function _syrk_dims(uplo::Char, trans::Char, A::AbstractMatrix, C::AbstractMatrix)
+    # Checked first: any flag but 'N' would otherwise be read as a transpose.
+    trans in ('N', 'T', 'C') || throw(ArgumentError("Unsupported transpose flag `$trans`"))
     n = size(A, trans == 'N' ? 1 : 2)
     k = size(A, trans == 'N' ? 2 : 1)
     size(C, 1) == size(C, 2) || throw(DimensionMismatch("syrk!: C must be square"))
@@ -50,6 +52,7 @@ function syrk!(uplo::Char,
                A::AbstractMatrix,
                beta,
                C::AbstractMatrix)
+    uplo, trans = uppercase(uplo), uppercase(trans)   # flags in either case, as BLAS and LAPACK take them
     _syrk_dims(uplo, trans, A, C)
     return BLAS.syrk!(uplo, trans, eltype(C)(alpha), A, eltype(C)(beta), C)
 end

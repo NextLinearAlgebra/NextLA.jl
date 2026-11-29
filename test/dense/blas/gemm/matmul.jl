@@ -2,7 +2,7 @@
 
 test_params(m = "rows of C", n = "columns of C", k = "inner dimension")   # the number options it takes (--params)
 
-_mm_wrap(X, t) = t == 'N' ? X : t == 'T' ? transpose(X) : adjoint(X)
+# Float16 sums in Float32 and is rounded once to Float16.
 _mm_eps(T) = T === Float16 ? gemm_eps(Float32, Float16) : gemm_eps(T, T)
 
 # gemm_ratio against a Float64 reference, for sizes where BigFloat is too slow.
@@ -27,7 +27,7 @@ for (backend_name, ArrayType, synchronize) in available_backends()
             C0 = rand(T, n, m) .- T(0.5)
             sc = T <: Complex ? T(1.5, 0.5) : T(1.5)
             Cd = ArrayType(copy(C0))
-            NextLA.GEMM_ADD!(_mm_wrap(ArrayType(A), ta), _mm_wrap(ArrayType(B), tb), Cd, sc)
+            NextLA.GEMM_ADD!(_test_op(ArrayType(A), ta), _test_op(ArrayType(B), tb), Cd, sc)
             synchronize(Cd)
             @test gemm_ratio(Cd, ta, tb, sc, A, B, 1, C0; eps=_mm_eps(T)) <= BLAS_TEST_THRESHOLD
         end
@@ -57,7 +57,7 @@ for (backend_name, ArrayType, synchronize) in available_backends()
             B = tb == 'N' ? rand(T, r, m) .- T(0.5) : rand(T, m, r) .- T(0.5)
             C0 = rand(T, n, m) .- T(0.5)
             Cd = ArrayType(copy(C0))
-            NextLA.GEMM_ADD!(_mm_wrap(ArrayType(A), ta), _mm_wrap(ArrayType(B), tb), Cd, T(1.5))
+            NextLA.GEMM_ADD!(_test_op(ArrayType(A), ta), _test_op(ArrayType(B), tb), Cd, T(1.5))
             synchronize(Cd)
             @test gemm_ratio(Cd, ta, tb, 1.5, A, B, 1, C0; eps=_mm_eps(T)) <= BLAS_TEST_THRESHOLD
         end
@@ -75,7 +75,7 @@ for (backend_name, ArrayType, synchronize) in available_backends()
         @testset "GEMM_ADD! $T, $ta, n=$n" for T in backend_types(ArrayType, (Float16, Float32, Float64)), ta in test_flags(:trans, ('N', 'T')), n in test_values(:n, (256, 512, 1024))
             A, B, C0 = rand(T, n, n) .- T(0.5), rand(T, n, n) .- T(0.5), rand(T, n, n) .- T(0.5)
             Cd = ArrayType(copy(C0))
-            NextLA.GEMM_ADD!(_mm_wrap(ArrayType(A), ta), ArrayType(B), Cd, T(-1))
+            NextLA.GEMM_ADD!(_test_op(ArrayType(A), ta), ArrayType(B), Cd, T(-1))
             synchronize(Cd)
             @test _mm_ratio64(Cd, ta, 'N', -1, A, B, 1, C0; eps=_mm_eps(T)) <= BLAS_TEST_THRESHOLD
         end
@@ -128,6 +128,18 @@ for (backend_name, ArrayType, synchronize) in available_backends()
             B = ArrayType(Float16[k <= 16 ? 200 : -200 for k in 1:32, j in 1:32])
             C = ArrayType(zeros(Float16, 32, 32))
             NextLA.GEMM_ADD!(A, B, C)
+            synchronize(C)
+            @test all(iszero, Array(C))
+        end
+
+        # NextLA.gemm! itself on Float16 sums in Float32 on the CPU and CUDA (mul! summed in Float16: Inf here).
+        backend_name in ("CPU", "CUDA") && @testset "gemm! on Float16 accumulates in Float32, $ta$tb" for ta in ('N', 'T'), tb in ('N', 'T')
+            A0 = fill(Float16(200), 32, 32)
+            B0 = Float16[k <= 16 ? 200 : -200 for k in 1:32, j in 1:32]
+            A = ta == 'N' ? ArrayType(A0) : transpose(ArrayType(copy(transpose(A0))))
+            B = tb == 'N' ? ArrayType(B0) : transpose(ArrayType(copy(transpose(B0))))
+            C = ArrayType(fill(Float16(NaN), 32, 32))   # beta = 0: C is not read
+            NextLA.gemm!(C, A, B, 1, 0)
             synchronize(C)
             @test all(iszero, Array(C))
         end

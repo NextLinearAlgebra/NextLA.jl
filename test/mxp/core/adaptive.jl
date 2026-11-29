@@ -5,6 +5,7 @@ test_params(n = "order of A")   # the number options it takes (--params)
 cpu_wanted() && @testset "adaptive_precisions [CPU]" begin
     n = 16
     A = mxp_trimat(Float64, n, 'L')
+    U = DataType[Float16, Float32, Float64]   # the candidate types of most cases
 
     @testset "one precision per level, then the leaf precision" begin
         u = adaptive_precisions(A)
@@ -20,7 +21,6 @@ cpu_wanted() && @testset "adaptive_precisions [CPU]" begin
         B = Matrix(1.0I, 8, 8)
         B[5:8, 1:4] .= 0.01
         E = norm(B[5:8, 1:4]) / norm(tril(B))
-        U = DataType[Float16, Float32, Float64]
         @test U[findfirst(S -> mxp_u(S) <= ϵ / (sqrt(2) * E), U)] === T
         @test adaptive_precisions(B, U, 4, ϵ) == DataType[T, Float64]
     end
@@ -29,16 +29,16 @@ cpu_wanted() && @testset "adaptive_precisions [CPU]" begin
     @testset "the rule at its boundary, $T data" for T in test_types((Float16, Float32, Float64))
         B = zeros(T, 16, 16)
         B[1, 1] = B[5, 1] = B[1, 5] = B[13, 9] = 1
-        U = DataType[Float16, Float32, Float64]
         leaf = T === Float64 ? Float64 : Float32
         @test adaptive_precisions(B, U, 4, mxp_u(Float16); uplo='F') == DataType[Float16, Float16, leaf]
         @test adaptive_precisions(B, U, 4, prevfloat(mxp_u(Float16)); uplo='F') == DataType[Float16, Float32, leaf]
         @test adaptive_precisions(B, U, 4, mxp_u(Float16); uplo='L') == DataType[Float16, Float32, leaf]
+        @test adaptive_precisions(B, U, 4, mxp_u(Float16); uplo='f') == DataType[Float16, Float16, leaf]   # uplo in either case
+        @test adaptive_precisions(B, U, 4, mxp_u(Float16); uplo='l') == DataType[Float16, Float32, leaf]
     end
 
     # Zero off-diagonal blocks need no digits, so every level gets the coarsest type.
     @testset "zero off-diagonal blocks get the coarsest type" begin
-        U = DataType[Float16, Float32, Float64]
         @test adaptive_precisions(Matrix(1.0I, 16, 16), U, 4, 1e-12) == DataType[Float16, Float16, Float64]
     end
 
@@ -49,27 +49,25 @@ cpu_wanted() && @testset "adaptive_precisions [CPU]" begin
         B[5:8, 1:4] .= 0.02; B[13:16, 9:12] .= 0.02   # level 1: two 4×4 blocks of the same norm
         E = norm(B[9:16, 1:8]) / norm(tril(B))
         ϵ = 6e-4 * sqrt(2) * E
-        @test adaptive_precisions(B, DataType[Float16, Float32, Float64], 4, ϵ) ==
-              DataType[Float16, Float32, Float64]
+        @test adaptive_precisions(B, U, 4, ϵ) == DataType[Float16, Float32, Float64]
     end
 
     # The levels match the containers' split: n = 13 splits once (8 + 5).
     @testset "the levels match the containers' split, n=13" begin
         A13 = tril(mxp_rand(Float64, 13, 13)) + 13I
-        p = adaptive_precisions(A13, DataType[Float16, Float32, Float64], 4, 1e-2)
+        p = adaptive_precisions(A13, U, 4, 1e-2)
         @test length(p) == 2
         M = TriMixedPrec(A13, 'L'; precisions=p)
         @test size(M.A11, 1) == 8 && M.A11.Base !== nothing && M.A22.Base !== nothing
     end
 
-    # A container built from the result reconstructs A within the error the rule implies: graded matrices with a
-    # dominant diagonal (d > 0), and matrices whose off-diagonal blocks carry most of the norm (d = 0).
+    # The rule's error bound for a container: graded with a dominant diagonal (d > 0), or off-diagonal blocks carrying the norm (d = 0).
     @testset "a container from the result meets the error the rule implies, n=$n, n_min=$n_min, d=$d, epsilon=$ϵ, uplo=$uplo" for
             (n, n_min) in test_cases((:n, nothing), ((256, 16), (300, 4))), (d, ϵ) in ((0.0, 1e-4), (0.0, 1e-6), (0.2, 1e-6)),
             uplo in test_flags(:uplo, ('L', 'U', 'F'))
         G = [exp(-d * abs(i - j)) for i in 1:n, j in 1:n] .* mxp_rand(Float64, n, n)
         S = d == 0 ? (uplo == 'F' ? G : G + G' + 2I) : G + G' + n * I
-        p = adaptive_precisions(S, DataType[Float16, Float32, Float64], n_min, ϵ; uplo)
+        p = adaptive_precisions(S, U, n_min, ϵ; uplo)
         L = length(p) - 1
         n == 300 && n_min == 4 && @test L == 3   # 300 splits unevenly over three levels
         if uplo == 'F'
@@ -93,7 +91,6 @@ cpu_wanted() && @testset "adaptive_precisions [CPU]" begin
 
     # At epsilon 1e-12 every level needs Float64; no level is finer than the leaves.
     @testset "no level is finer than the leaves" begin
-        U = DataType[Float16, Float32, Float64]
         @test adaptive_precisions(A, U, 4, 1e-12) == DataType[Float64, Float64, Float64]
         @test adaptive_precisions(Float32.(A), U, 4, 1e-12) == DataType[Float32, Float32, Float32]
         @test adaptive_precisions(Float16.(A), U, 4, 1e-12) == DataType[Float32, Float32, Float32]
@@ -114,25 +111,16 @@ cpu_wanted() && @testset "adaptive_precisions [CPU]" begin
     @testset "scaling by 2^$e leaves the result, $T data" for T in test_types((Float16, Float32, Float64)),
             e in (T === Float16 ? (-20, 10) : T === Float32 ? (100, -140) : (500, -500, -1060))
         X = T.(mxp_rand(Float64, 16, 16) + 16I)
-        U = DataType[Float16, Float32, Float64]
         @test adaptive_precisions(ldexp.(X, e), U, 4, 1e-4; uplo='F') == adaptive_precisions(X, U, 4, 1e-4; uplo='F')
     end
 
     @testset "small and wrapped inputs" begin
-        U = DataType[Float16, Float32, Float64]
         @test adaptive_precisions(ones(1, 1)) == DataType[Float64]
         @test adaptive_precisions([1.0 0; 0.5 1], U, 1, 1e-2) == DataType[Float16, Float64]   # 2 splits 1 + 1
         Big = zeros(2n, 2n)
         Big[1:2:2n, 1:2:2n] .= A
         @test adaptive_precisions(view(Big, 1:2:2n, 1:2:2n)) == adaptive_precisions(A)
         @test adaptive_precisions(A'; uplo='U') == adaptive_precisions(A)
-    end
-
-    # B9: the rule is scale-free, but blocks are not scaled up, so small values lose digits in storage.
-    @testset "small values miss the error the rule implies (B9)" begin
-        X = ldexp.(mxp_rand(Float64, 64, 64), -24)
-        p = adaptive_precisions(X, DataType[Float16, Float32, Float64], 16, 1e-2; uplo='F')
-        @test_broken norm(reconstruct_matrix(FullMixedPrec(X; precisions=p)) - X) / norm(X) <= 1e-2 * sqrt(length(p) - 1) + mxp_u(p[end])
     end
 
     @testset "U may be given in any order" begin
@@ -156,6 +144,13 @@ cpu_wanted() && @testset "adaptive_precisions [CPU]" begin
             G[n, 1] = NaN; G[2, 1] = NaN
         end
         @test adaptive_precisions(G; uplo) == adaptive_precisions(X; uplo)
+    end
+
+    # B9: the rule is scale-free, but blocks are not scaled up, so small values lose digits in storage.
+    @testset "small values miss the error the rule implies (B9)" begin
+        X = ldexp.(mxp_rand(Float64, 64, 64), -24)
+        p = adaptive_precisions(X, U, 16, 1e-2; uplo='F')
+        @test_broken norm(reconstruct_matrix(FullMixedPrec(X; precisions=p)) - X) / norm(X) <= 1e-2 * sqrt(length(p) - 1) + mxp_u(p[end])
     end
 
     @testset "arguments are checked" begin
@@ -199,8 +194,7 @@ end
         S = G + G' + n * I
         X = T.(uplo == 'U' ? triu(S) : S)
         if !supports_float64(AT) && T === Float16
-            # B44: a Float16 matrix's block norms are summed in Float64 on the device. NEXTLA_TEST_NO_FLOAT64 only keeps
-            # Float64 data off a device that has Float64 inside its kernels, so B44 shows only on a real device without it.
+            # B44: Float16 block norms are summed in Float64 on the device; NEXTLA_TEST_NO_FLOAT64 cannot reproduce it.
             if get(ENV, "NEXTLA_TEST_NO_FLOAT64", "0") == "1"
                 _test_note("Float16 device rows skipped under NEXTLA_TEST_NO_FLOAT64: B44 shows only on a device without Float64")
             else

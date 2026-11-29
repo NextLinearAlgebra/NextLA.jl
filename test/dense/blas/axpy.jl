@@ -1,7 +1,8 @@
-# axpy! (src/dense/blas/axpy.jl): y = y + a x, checked per element, Float16 included (source issues B13, B14 untested).
+# axpy! (src/dense/blas/axpy.jl): y = y + a x, checked per element, Float16 included (B14, unchecked lengths, untested).
 
 test_params(n = "length of x and y")   # the number options it takes (--params)
 
+# Per-element error bound of y + a x against a BigFloat reference.
 _axpy_bound(::Type{T}) where {T} = (T <: Complex ? 4 : 2) * eps(real(T)) / 2
 
 function _axpy_ok(y_computed, y0, α, x0)
@@ -26,7 +27,7 @@ for (backend_name, ArrayType, synchronize) in available_backends()
             end
         end
 
-        # a = 0 leaves y untouched, so NaN or Inf in x does not reach it; any other a passes them.
+        # a = 0 does not read x, so NaN or Inf there does not reach y; every path returns y, empty vectors included.
         @testset "a = 0 leaves y unchanged even with NaN and Inf in x, $T" for T in backend_types(ArrayType, (Float16, TEST_TYPES...))
             y0 = rand(T, 4)
             y = ArrayType(copy(y0))

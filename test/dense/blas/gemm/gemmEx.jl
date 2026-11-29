@@ -1,4 +1,4 @@
-# gemmEx! (src/dense/blas/gemm/gemmEx.jl): mixed-storage GEMM on every backend (B16 untested).
+# gemmEx! and gemm! (src/dense/blas/gemm/gemmEx.jl): mixed-storage GEMM on CPU, CUDA and AMDGPU, refused elsewhere (B16 untested).
 
 test_params(m = "rows of C", n = "columns of C", k = "inner dimension")   # the number options it takes (--params)
 
@@ -23,7 +23,7 @@ _gx_bound(n) = BLAS_TEST_THRESHOLD * max(1, sqrt(n / 256))
 _gx_absorb(p, q) = Float16[q p -p; p q -p; p -p q]
 
 for (backend_name, ArrayType, synchronize) in available_backends()
-    if !(backend_name in ("CPU", "CUDA", "AMDGPU"))
+    if !(backend_name in ("CPU", "CUDA", "AMDGPU"))   # Metal and oneAPI have no gemmEx!
         @testset "GEMMEX [$backend_name] refuses" begin
             A = ArrayType(rand(Float32, 4, 4))
             C = ArrayType(zeros(Float32, 4, 4))
@@ -33,7 +33,7 @@ for (backend_name, ArrayType, synchronize) in available_backends()
     end
     @testset "GEMMEX [$backend_name]" begin
 
-        # Same-type case on every backend: every type, nine transpose pairs, mixed signs, k from 5 to 64.
+        # Same type: every type, nine transpose pairs, mixed signs, k from 5 to 64.
         @testset "same type $T, trans $ta$tb, m=$m n=$n k=$k" for T in backend_types(ArrayType, (TEST_TYPES..., Float16)),
                 ta in test_flags(:trans, ('N', 'T', 'C')), tb in test_flags(:trans, ('N', 'T', 'C')),
                 (m, n, k) in test_cases((:m, :n, :k), ((16, 16, 16), (32, 16, 8), (17, 9, 5), (16, 16, 64)))
@@ -291,4 +291,23 @@ end
     D = rand(Float32, 16, 3); Cd = AT(zeros(Float32, 8, 5))
     NextLA.gemmEx!('N', 'N', 1f0, view(AT(D), 1:2:16, :), AT(B), 0f0, Cd)
     @test Array(Cd) ≈ D[1:2:16, :] * B
+end
+
+# TF32 is scoped: Float32 GEMMs use it only inside _with_tf32 (the mixed LU opens it), and child tasks start without it.
+@testset "TF32 scope [$name]" for (name, AT, sync) in filter(b -> b[1] in ("CPU", "CUDA"), available_backends())
+    @test !NextLA._tf32_on()
+    @test NextLA._with_tf32(NextLA._tf32_on) && !NextLA._with_tf32(NextLA._tf32_on, false)
+    @test NextLA._with_tf32(() -> fetch(@async NextLA._tf32_on())) == false
+    @test !NextLA._tf32_on()
+    if name == "CUDA"   # TF32 rounds the inputs to a 10-bit fraction: error near 2^-11, far above Float32's
+        n = 512
+        A, B = rand(Float32, n, n), rand(Float32, n, n)
+        ref = Float64.(A) * Float64.(B)
+        err(C) = maximum(abs.(Float64.(Array(C)) .- ref) ./ ref)
+        C32, Ctf = AT(zeros(Float32, n, n)), AT(zeros(Float32, n, n))
+        NextLA.gemmEx!('N', 'N', 1f0, AT(A), AT(B), 0f0, C32; compute_type=Float32)
+        NextLA._with_tf32(() -> NextLA.gemmEx!('N', 'N', 1f0, AT(A), AT(B), 0f0, Ctf; compute_type=Float32))
+        @test err(C32) < 1e-5 && err(Ctf) < 1e-2
+        get(ENV, "NVIDIA_TF32_OVERRIDE", "") == "0" || @test err(Ctf) > 1e-5   # TF32 ran (unless disabled globally)
+    end
 end

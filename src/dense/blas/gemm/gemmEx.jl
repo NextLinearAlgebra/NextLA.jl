@@ -17,8 +17,9 @@ function gemm end
 Compute `C := alpha * A * B + beta * C` in place.
 
 `gemm!` is the common NextLA dispatch point for dense and structured matrix
-products. Dense matrix products forward to `LinearAlgebra.mul!`, while
-structured matrix types provide specialized methods.
+products. Dense matrix products forward to `LinearAlgebra.mul!`, except Float16
+on the CPU and CUDA, which goes to `gemmEx!` so that it sums in Float32; structured
+matrix types provide specialized methods.
 
 # Examples
 ```jldoctest
@@ -39,6 +40,14 @@ gemm!(C::AbstractMatrix, A::AbstractMatrix, B::AbstractMatrix; alpha::Number=tru
 
 function gemm!(C::AbstractMatrix, A::AbstractMatrix, B::AbstractMatrix,
                alpha::Number, beta::Number)
+    # Float16 on the CPU sums in Float32 (gemmEx!), as in the rest of the library: mul! sums Float16 in
+    # Float16, so 16 terms of 40000 and 16 of -40000 gave Inf instead of 0. The CUDA method does the same.
+    # Only strided arrays: gemmEx! reads strides, so other matrices (triangular, sparse, index views) keep mul!.
+    if eltype(C) == eltype(A) == eltype(B) == Float16 && C isa StridedMatrix && get_backend(C) isa KernelAbstractions.CPU
+        (tA, Ap), (tB, Bp) = _gemm_flag(A), _gemm_flag(B)
+        Ap isa StridedMatrix && Bp isa StridedMatrix &&
+            return gemmEx!(tA, tB, alpha, Ap, Bp, beta, C; compute_type=Float32)
+    end
     return LinearAlgebra.mul!(C, A, B, alpha, beta)
 end
 
@@ -50,7 +59,7 @@ the identity, `transpose` or `adjoint` for `'N'`, `'T'` or `'C'`. The flags
 are accepted in either case.
 
 It forwards to the output-first method, so it runs on every backend and
-reaches cuBLAS/rocBLAS through `mul!` on GPU arrays.
+reaches cuBLAS/rocBLAS (through `mul!`, or `gemmEx!` for Float16) on GPU arrays.
 
 # Examples
 ```jldoctest
@@ -89,8 +98,7 @@ end
 end
 
 # op(A) as a lazy wrapper. 'C' is the adjoint and differs from 'T' only for
-# complex operands, but the two must not be collapsed: TLR passes
-# adjoint_blas_char(T), which is 'C' precisely when that difference matters.
+# complex operands, so the two must not be collapsed.
 @inline _op(A::AbstractMatrix, t::Char) =
     t == 'N' ? A : (t == 'C' ? adjoint(A) : transpose(A))
 

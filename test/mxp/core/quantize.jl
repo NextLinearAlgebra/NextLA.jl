@@ -73,12 +73,6 @@ cpu_wanted() && @testset "quantize and dequantize [CPU]" begin
         @test_throws ArgumentError quantize(fill(1.0e300, 2, 2), Float16)
     end
 
-    @testset "complex input is refused" begin
-        @test_throws MethodError quantize(rand(ComplexF32, 2, 2))
-        @test_throws MethodError quantize(rand(ComplexF64, 2, 2), Float32)
-        @test_throws MethodError dequantize(Float16[1 2], 1f0, ComplexF64)
-    end
-
     # A view and a transpose as input (unified_rectrxm! quantizes views of B).
     @testset "a view and a transpose as input, $S" for S in test_types((Float64,))
         A = mxp_rand(S, 8, 8) .* S(1e6)
@@ -99,9 +93,15 @@ cpu_wanted() && @testset "quantize and dequantize [CPU]" begin
         @test dequantize(q3, 1.1f0, Float64)[1] == 3.0 * Float64(1.1f0)
         @test (@inferred dequantize(q3, 1.1f0, Float64)) isa Matrix{Float64}
     end
+
+    @testset "complex input is refused" begin
+        @test_throws MethodError quantize(rand(ComplexF32, 2, 2))
+        @test_throws MethodError quantize(rand(ComplexF64, 2, 2), Float32)
+        @test_throws MethodError dequantize(Float16[1 2], 1f0, ComplexF64)
+    end
 end
 
-# On each GPU backend: the result stays on the device.
+# On each GPU backend: the result stays on the device and has the CPU's bits.
 @testset "quantize and dequantize [$name]" for (name, AT, _) in filter(b -> b[1] != "CPU", MXP_BACKENDS)
     n = 13
 
@@ -156,14 +156,11 @@ end
         @test all(abs.(Float64.(D) .- Float64.(A)) .<= mxp_u(Float16) .* abs.(Float64.(A)) .+ Float64(s) * mxp_eta(Float16))
     end
 
-    @testset "complex input is refused on the device" begin
-        @test_throws MethodError quantize(AT(rand(ComplexF32, 2, 2)))
-    end
-
     @testset "the scaling threshold of Float16 on the device, $x" for x in (65504f0, 65520f0)
         q, s = quantize(AT(fill(x, 2, 2)), Float16)
+        qc, sc = quantize(fill(x, 2, 2), Float16)
         @test (s == 1) == (x <= 65504)
-        @test Array(q) == first(quantize(fill(x, 2, 2), Float16)) && s === last(quantize(fill(x, 2, 2), Float16))
+        @test Array(q) == qc && s === sc
     end
 
     @testset "the result is a new device array" begin
@@ -181,5 +178,9 @@ end
         @test q isa AT && Array(q) == first(quantize(Matrix(transpose(A))))
         @test_throws ErrorException quantize(view(transpose(AT(A)), 2:6, :))
         @test_throws ErrorException quantize(transpose(view(AT(A), 2:6, :)))
+    end
+
+    @testset "complex input is refused on the device" begin
+        @test_throws MethodError quantize(AT(rand(ComplexF32, 2, 2)))
     end
 end

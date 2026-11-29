@@ -58,6 +58,7 @@ function TriMixedPrec(
     precisions::Vector{DataType}
 )
     _check_mixedprec_args(A, precisions)
+    uplo = uppercase(uplo)   # flags in either case, as BLAS and LAPACK take them
     uplo in ('L', 'U') || throw(ArgumentError("uplo must be 'L' or 'U'"))
     return _triangular_mixedprec(TriMixedPrec, A, uplo, precisions)
 end
@@ -110,9 +111,14 @@ end
 """
     TriMixedPrec(A::SymmMixedPrec{T_Base}) -> TriMixedPrec{T_Base}
 
-Views a `SymmMixedPrec` as a `TriMixedPrec` over the same stored blocks, without copying.
-The result reads only the `uplo` triangle, so a `SymmMixedPrec` factored in place can be used
-as its triangular factor.
+Builds a `TriMixedPrec` over the same stored blocks as `A`, without copying them. The result
+reads only the `uplo` triangle, so a `SymmMixedPrec` factored in place can be used as its
+triangular factor.
+
+The blocks are shared but each block's scale factor is copied when the result is built. Build
+it after the last in-place update of `A` (`potrf_recursive!`, `recsyrk!`): an update can store
+a block with a larger scale, and a result built before it reads the new values with the old
+scale.
 
 # Examples
 ```jldoctest

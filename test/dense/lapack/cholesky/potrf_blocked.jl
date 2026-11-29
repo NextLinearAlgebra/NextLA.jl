@@ -13,11 +13,13 @@ function _cholb_cw(F, A)
     return maximum(abs.(L * L' .- Float64.(Array(A))) ./ G)
 end
 
-# Float16 roundings allowed per entry: a host model in Float16 arithmetic needs at most 10 up to n = 2000, a skipped block update over 900.
+# Float16 roundings allowed per entry (a Float16 host model needs at most 10 to n = 2000; a skipped update over 900).
 const _CHOLB_F16_ROUNDINGS = 30
 
 for (backend_name, ArrayType, synchronize) in available_gpu_backends()
     @testset "CHOLESKY_BLOCKED [$backend_name]" begin
+        TF = supports_float64(ArrayType) ? Float64 : Float32   # Float32 on a device without Float64 (Metal)
+
         # dpot01's ratio (Float16 also componentwise: dpot01 cannot fail past n = 34), both kernels, which agree exactly; 128 is two full blocks.
         @testset "$T, n=$n, block=$bs" for T in backend_types(ArrayType, (Float16, Float32, Float64)),
                 (n, bs) in test_cases((:n, :block), ((1, 1), (7, 4), (32, 32), (64, 64), (65, 64), (100, 64), (128, 64), (129, 16), (200, 1),
@@ -36,7 +38,7 @@ for (backend_name, ArrayType, synchronize) in available_gpu_backends()
 
         # One block leaves the strict upper triangle alone (more blocks do not: source issue B28).
         @testset "one block leaves the upper triangle, kernel=$kernel" for kernel in (:shared, :register)
-            A0 = _cholb_spd(supports_float64(ArrayType) ? Float64 : Float32, 64)
+            A0 = _cholb_spd(TF, 64)
             Ad = ArrayType(copy(A0))
             NextLA.cholesky_blocked!(Ad; block=64, kernel)
             synchronize(Ad)
@@ -44,31 +46,29 @@ for (backend_name, ArrayType, synchronize) in available_gpu_backends()
         end
 
         @testset "threads=$th" for th in (1, 32, 100, 1024)
-            T = supports_float64(ArrayType) ? Float64 : Float32
-            A0 = _cholb_spd(T, 100)
+            A0 = _cholb_spd(TF, 100)
             Ad = ArrayType(copy(A0))
             NextLA.cholesky_blocked!(Ad; block=64, threads=th)
             synchronize(Ad)
-            @test chol_ratio(Ad, 'L', A0; eps=eps(T)) <= LAPACK_TEST_THRESHOLD
+            @test chol_ratio(Ad, 'L', A0; eps=eps(TF)) <= LAPACK_TEST_THRESHOLD
         end
 
         # A view inside a larger matrix: only the view changes.
         @testset "a view" begin
-            T = supports_float64(ArrayType) ? Float64 : Float32
-            A0 = _cholb_spd(T, 70)
-            Big = zeros(T, 80, 80)
+            A0 = _cholb_spd(TF, 70)
+            Big = zeros(TF, 80, 80)
             Big[5:74, 6:75] .= A0
             Bd = ArrayType(copy(Big))
             NextLA.cholesky_blocked!(view(Bd, 5:74, 6:75); block=32)
             synchronize(Bd)
             B = Array(Bd)
-            @test chol_ratio(B[5:74, 6:75], 'L', A0; eps=eps(T)) <= LAPACK_TEST_THRESHOLD
+            @test chol_ratio(B[5:74, 6:75], 'L', A0; eps=eps(TF)) <= LAPACK_TEST_THRESHOLD
             outside = trues(80, 80); outside[5:74, 6:75] .= false
             @test B[outside] == Big[outside]
         end
 
         @testset "n = 0" begin
-            @test size(NextLA.cholesky_blocked!(ArrayType(zeros(supports_float64(ArrayType) ? Float64 : Float32, 0, 0)))) == (0, 0)
+            @test size(NextLA.cholesky_blocked!(ArrayType(zeros(TF, 0, 0)))) == (0, 0)
         end
 
         # A matrix that is not positive definite throws PosDefException at its first bad pivot; the device stays usable.
@@ -82,12 +82,11 @@ for (backend_name, ArrayType, synchronize) in available_gpu_backends()
         end
 
         @testset "argument errors" begin
-            T = supports_float64(ArrayType) ? Float64 : Float32
-            A = ArrayType(_cholb_spd(T, 64))
+            A = ArrayType(_cholb_spd(TF, 64))
             @test_throws ArgumentError NextLA.cholesky_blocked!(A; kernel=:nosuch)
             @test_throws ArgumentError NextLA.cholesky_blocked!(A; block=0)
             @test_throws ArgumentError NextLA.cholesky_blocked!(A; block=65)
-            @test_throws DimensionMismatch NextLA.cholesky_blocked!(ArrayType(rand(T, 8, 6)))
+            @test_throws DimensionMismatch NextLA.cholesky_blocked!(ArrayType(rand(TF, 8, 6)))
         end
     end
 end

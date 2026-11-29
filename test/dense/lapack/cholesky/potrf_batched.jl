@@ -17,6 +17,8 @@ for (name, AT, sync) in backends
             continue
         end
 
+        TF = supports_float64(AT) ? Float64 : Float32   # Float32 on a device without Float64
+
         # Each matrix within dpot01's ratio, status 0 (cuSOLVER's 'U' uses the lower triangle as workspace).
         @testset "$T, uplo=$uplo, n=$n" for T in backend_types(AT, TEST_TYPES), uplo in test_flags(:uplo, ('L', 'U')), n in test_values(:n, (1, 9, 33))
             A0 = cat((_potrfb_spd(T, n) for _ in 1:3)...; dims=3)
@@ -33,12 +35,36 @@ for (name, AT, sync) in backends
 
         # The status of each matrix: 0, or the order of its failing minor.
         @testset "matrices that are not positive definite" begin
-            T = supports_float64(AT) ? Float64 : Float32
-            F = cat(Matrix{T}(2I, 8, 8), Matrix{T}(2I, 8, 8), Matrix{T}(2I, 8, 8); dims=3)
+            F = cat(Matrix{TF}(2I, 8, 8), Matrix{TF}(2I, 8, 8), Matrix{TF}(2I, 8, 8); dims=3)
             F[5, 5, 2] = -1
             F[1, 1, 3] = -1
             result = NextLA.potrf_batched!('L', AT(F))
             result isa Tuple && @test Array(result[2]) == Int32[0, 5, 1]
+        end
+
+        # The documented return: (A, status) on the CPU, CUDA and AMDGPU, A on oneAPI (C20: CUDA returned its slices).
+        @testset "returns what its docstring says" begin
+            Ad = AT(cat(_potrfb_spd(TF, 9), _potrfb_spd(TF, 9); dims=3))
+            result = NextLA.potrf_batched!('L', Ad)
+            if name == "oneAPI"
+                @test result === Ad
+            else
+                @test result[1] === Ad && Array(result[2]) == Int32[0, 0]
+            end
+        end
+
+        # A view of a larger array, whose slices are not contiguous: factored in place and the view returned.
+        @testset "a view of a larger array" begin
+            S = cat(_potrfb_spd(TF, 9), _potrfb_spd(TF, 9); dims=3)
+            B = AT(zeros(TF, 12, 9, 2))
+            B[1:9, :, :] .= AT(S)
+            Bv = view(B, 1:9, :, :)
+            result = NextLA.potrf_batched!('L', Bv)
+            sync(B)
+            name == "oneAPI" ? (@test result === Bv) : (@test result[1] === Bv && Array(result[2]) == Int32[0, 0])
+            for b in 1:2
+                @test chol_ratio(Array(B)[1:9, :, b], 'L', S[:, :, b]; eps=eps(TF)) <= LAPACK_TEST_THRESHOLD
+            end
         end
 
         @testset "Float16 is refused" begin
@@ -46,9 +72,18 @@ for (name, AT, sync) in backends
         end
 
         @testset "argument errors" begin
-            T = supports_float64(AT) ? Float64 : Float32
-            @test_throws DimensionMismatch NextLA.potrf_batched!('L', AT(rand(T, 4, 5, 2)))
-            @test_throws ArgumentError NextLA.potrf_batched!('X', AT(cat(_potrfb_spd(T, 4), _potrfb_spd(T, 4); dims=3)))
+            @test_throws DimensionMismatch NextLA.potrf_batched!('L', AT(rand(TF, 4, 5, 2)))
+            @test_throws ArgumentError NextLA.potrf_batched!('X', AT(cat(_potrfb_spd(TF, 4), _potrfb_spd(TF, 4); dims=3)))
+        end
+
+        # uplo in either case, as LAPACK takes it.
+        @testset "lowercase uplo, uplo=$uplo" for uplo in test_flags(:uplo, ('L', 'U'))
+            A0 = cat(_potrfb_spd(TF, 9), _potrfb_spd(TF, 9); dims=3)
+            a, b = AT(copy(A0)), AT(copy(A0))
+            NextLA.potrf_batched!(uplo, a)
+            NextLA.potrf_batched!(lowercase(uplo), b)
+            sync(b)
+            @test Array(b) == Array(a)
         end
 
         name == "CUDA" && @testset "an empty vector batch" begin
@@ -69,16 +104,15 @@ for (name, AT, sync) in backends
 
         # CUDA also takes a vector of matrices, views of a larger array included.
         name == "CUDA" && @testset "a vector of matrices and of views" begin
-            T = supports_float64(AT) ? Float64 : Float32
-            As = [_potrfb_spd(T, 6), _potrfb_spd(T, 6)]
+            As = [_potrfb_spd(TF, 6), _potrfb_spd(TF, 6)]
             Av = [AT(A) for A in As]
             @test Array(NextLA.potrf_batched!('L', Av)[2]) == Int32[0, 0]
-            W = AT(zeros(T, 8, 16))
+            W = AT(zeros(TF, 8, 16))
             W[1:6, 1:6] .= AT(As[1]); W[1:6, 9:14] .= AT(As[2])
             NextLA.potrf_batched!('L', [view(W, 1:6, 1:6), view(W, 1:6, 9:14)])
             for (i, c) in ((1, 1:6), (2, 9:14))
-                @test chol_ratio(Av[i], 'L', As[i]; eps=eps(T)) <= LAPACK_TEST_THRESHOLD
-                @test chol_ratio(Array(W)[1:6, c], 'L', As[i]; eps=eps(T)) <= LAPACK_TEST_THRESHOLD
+                @test chol_ratio(Av[i], 'L', As[i]; eps=eps(TF)) <= LAPACK_TEST_THRESHOLD
+                @test chol_ratio(Array(W)[1:6, c], 'L', As[i]; eps=eps(TF)) <= LAPACK_TEST_THRESHOLD
             end
         end
     end

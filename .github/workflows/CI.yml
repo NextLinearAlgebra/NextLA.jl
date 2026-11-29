@@ -15,7 +15,7 @@ jobs:
   test:
     name: Julia ${{ matrix.version }} - ${{ matrix.os }} - ${{ matrix.arch }} - ${{ github.event_name }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 120   # the full suite with coverage takes over an hour on GitHub runners
+    timeout-minutes: 60   # 1.10 and nightly with coverage take 21-37 min on GitHub runners; Julia 1 runs without it
     permissions: # needed to allow julia-actions/cache to proactively delete old caches that it has created
       actions: write
       contents: read
@@ -39,8 +39,12 @@ jobs:
       - uses: julia-actions/cache@v2
       - uses: julia-actions/julia-buildpkg@v1
       - uses: julia-actions/julia-runtest@v1
+        with:
+          coverage: ${{ matrix.version != '1' }}   # coverage on Julia 1.13 makes scalar loops 45-1400x slower; 1.10 and nightly report it
       - uses: julia-actions/julia-processcoverage@v1
+        if: matrix.version != '1'
       - uses: codecov/codecov-action@v4
+        if: matrix.version != '1'
         with:
           files: lcov.info
           token: ${{ secrets.CODECOV_TOKEN }}

@@ -70,6 +70,7 @@ function NextLA.syrk!(uplo::Char,
                       A::AMDGPU.StridedROCMatrix{<:Any},
                       beta,
                       C::AMDGPU.StridedROCMatrix{<:Any})
+    uplo, trans = uppercase(uplo), uppercase(trans)   # flags in either case, as BLAS and LAPACK take them
     return _syrk_native!(uplo, trans, alpha, A, beta, C)
 end
 
@@ -79,6 +80,7 @@ function NextLA.syrk_batched!(uplo::Char,
                               A::AbstractVector{<:AMDGPU.ROCArray{<:Any, 2}},
                               beta,
                               C::AbstractVector{<:AMDGPU.ROCArray{<:Any, 2}})
+    uplo, trans = uppercase(uplo), uppercase(trans)   # flags in either case, as BLAS and LAPACK take them
     return _syrk_batched_native!(uplo, trans, alpha, A, beta, C)
 end
 
@@ -88,5 +90,6 @@ function NextLA.syrk_batched!(uplo::Char,
                               A::AMDGPU.StridedROCArray{<:Any, 3},
                               beta,
                               C::AMDGPU.StridedROCArray{<:Any, 3})
+    uplo, trans = uppercase(uplo), uppercase(trans)   # flags in either case, as BLAS and LAPACK take them
     return _syrk_batched_native!(uplo, trans, alpha, A, beta, C)
 end

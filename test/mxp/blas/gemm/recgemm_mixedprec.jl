@@ -8,15 +8,14 @@ const MXP_GEMM_PRECISIONS = (DataType[Float32], DataType[Float32, Float32], Data
 
 # Per element (Higham 2002, eq. 3.13, plus one rounding on store): |R - ref| <= u(E)(|ref| + mag) + (k+1)u(W)mag + eta(E),
 # with mag = |alpha||A||B| + |beta||C0|, E each element's storage type and W = E but at least Float32.
-_recgemm_ok(R, ref, mag, E, k) = (R = Array(R); all(abs(Float64(R[i]) - ref[i]) <= mxp_u(E[i]) * (abs(ref[i]) + mag[i]) +
-    (k + 1) * mxp_u(promote_type(E[i], Float32)) * mag[i] + 2mxp_eta(E[i]) for i in eachindex(ref)))   # 2η: C0 is rounded when stored and again on store
-
-# B50: Metal and oneAPI refuse gemmEx!, which a Float16 × Float16 product into a Float16 or Float32 block takes.
-_recgemm_b50(name, TA, TB, C) = name in ("Metal", "oneAPI") && TA === TB === Float16 &&
-    any(T -> T in (Float16, Float32), mxp_eltype_map(C isa FullMixedPrec ? C : parent(C)))
-
-# The one operand type of the edge testsets: Float16, or Float32 where B50 refuses Float16 × Float16.
-_recgemm_one(name) = name in ("Metal", "oneAPI") ? Float32 : Float16
+# Inputs rounded before the product add at most 2u(Float16)·mag: operands S wider than a Float16 block are rounded to
+# Float16, and with tf32 a Float32 element's Float32 x Float32 product may use TF32 (inputs to a 10-bit fraction).
+_recgemm_ok(R, ref, mag, E, k; S=Float16, tf32=false) = (R = Array(R); all(abs(Float64(R[i]) - ref[i]) <= mxp_u(E[i]) * (abs(ref[i]) + mag[i]) +
+    (k + 1) * mxp_u(promote_type(E[i], Float32)) * mag[i] + 2mxp_eta(E[i]) + _recgemm_rounded(E[i], S, tf32) * mag[i]
+    for i in eachindex(ref)))   # 2η: C0 is rounded when stored and again on store
+_recgemm_rounded(E, S, tf32) = ((E == Float16 && sizeof(S) > 2) || (tf32 && E == Float32)) ? 2mxp_u(Float16) : 0.0
+# TF32 runs only on CUDA, and only when the container's top-level blocks are narrow (src/mxp/core/blocks.jl).
+_rg_tf32(name, C) = name == "CUDA" && MixedPrecision._top_narrow(C)
 
 # Relative error of each block in `blocks` (row and column ranges).
 _recgemm_block_errs(R, ref, blocks) = [mxp_relerr(R[I, J], ref[I, J]) for (I, J) in blocks]
@@ -31,12 +30,8 @@ _recgemm_block_errs(R, ref, blocks) = [mxp_relerr(R[I, J], ref[I, J]) for (I, J)
         E = mxp_eltype_map(C)
         ref = 1.5 * Float64.(A) * Float64.(B) + 0.5 * Float64.(C0)
         mag = 1.5 * abs.(Float64.(A)) * abs.(Float64.(B)) + 0.5 * abs.(Float64.(C0))
-        if _recgemm_b50(name, S, S, C)
-            @test_broken (try recgemm!(alpha, mxp_on(AT, A), mxp_on(AT, B), beta, C); _recgemm_ok(reconstruct_matrix(C), ref, mag, E, k) catch; false end)
-            continue
-        end
         @test recgemm!(alpha, mxp_on(AT, A), mxp_on(AT, B), beta, C) === C
-        @test _recgemm_ok(reconstruct_matrix(C), ref, mag, E, k)
+        @test _recgemm_ok(reconstruct_matrix(C), ref, mag, E, k; S, tf32=_rg_tf32(name, C))
     end
 
     # Operands of other types than the container, against the operands as given.
@@ -50,12 +45,8 @@ _recgemm_block_errs(R, ref, blocks) = [mxp_relerr(R[I, J], ref[I, J]) for (I, J)
         E = mxp_eltype_map(C)
         ref = Float64.(A) * Float64.(B) + C0
         mag = abs.(Float64.(A)) * abs.(Float64.(B)) + abs.(Float64.(C0))
-        if _recgemm_b50(name, TA, TB, C)
-            @test_broken (try recgemm!(one(TC), mxp_on(AT, A), mxp_on(AT, B), one(TC), C); _recgemm_ok(reconstruct_matrix(C), ref, mag, E, k) catch; false end)
-            continue
-        end
         recgemm!(one(TC), mxp_on(AT, A), mxp_on(AT, B), one(TC), C)
-        @test _recgemm_ok(reconstruct_matrix(C), ref, mag, E, k)
+        @test _recgemm_ok(reconstruct_matrix(C), ref, mag, E, k; S=promote_type(TA, TB), tf32=_rg_tf32(name, C))
     end
 
     # Against beta times C as stored, so a Float16 subnormal is not rounded twice in the reference.
@@ -64,11 +55,6 @@ _recgemm_block_errs(R, ref, blocks) = [mxp_relerr(R[I, J], ref[I, J]) for (I, J)
         TC = supports_float64(AT) ? Float64 : Float32
         C = FullMixedPrec(mxp_on(AT, mxp_rand(TC, n, n)); precisions=DataType[Float16, Float32])
         E, R0 = mxp_eltype_map(C), Float64.(Array(reconstruct_matrix(C)))
-        if _recgemm_b50(name, S, S, C)
-            @test_broken (try recgemm!(one(S), mxp_on(AT, zeros(S, n, 0)), mxp_on(AT, zeros(S, 0, n)), S(0.5), C)
-                              mxp_storage_ok(Array(reconstruct_matrix(C)), 0.5 .* R0, E) catch; false end)
-            continue
-        end
         recgemm!(one(S), mxp_on(AT, zeros(S, n, 0)), mxp_on(AT, zeros(S, 0, n)), S(0.5), C)
         @test mxp_storage_ok(Array(reconstruct_matrix(C)), 0.5 .* R0, E)
     end
@@ -80,16 +66,12 @@ _recgemm_block_errs(R, ref, blocks) = [mxp_relerr(R[I, J], ref[I, J]) for (I, J)
         C = FullMixedPrec(mxp_on(AT, mxp_rand(P[end], n, n)); precisions=P)
         E = mxp_eltype_map(C)
         ref, mag = Float64.(A) * Float64.(B), abs.(Float64.(A)) * abs.(Float64.(B))
-        if _recgemm_b50(name, S, S, C)
-            @test_broken (try recgemm!(one(S), mxp_on(AT, A), mxp_on(AT, B), zero(S), C); _recgemm_ok(reconstruct_matrix(C), ref, mag, E, n) catch; false end)
-            continue
-        end
         recgemm!(one(S), mxp_on(AT, A), mxp_on(AT, B), zero(S), C)
         @test _recgemm_ok(reconstruct_matrix(C), ref, mag, E, n)
     end
 
     # A21 and A12 with different scales and an update as large as them; each block is checked on its own.
-    @testset "scaled blocks take alpha divided by their own scale, $S operands, precisions=$P" for S in backend_types(AT, (_recgemm_one(name),)),
+    @testset "scaled blocks take alpha divided by their own scale, $S operands, precisions=$P" for S in backend_types(AT, (Float16,)),
             P in (DataType[Float16, supports_float64(AT) ? Float64 : Float32], DataType[Float16, Float16, Float32])
         n = length(P) == 2 ? 8 : 16
         TC = supports_float64(AT) ? Float64 : Float32
@@ -104,41 +86,35 @@ _recgemm_block_errs(R, ref, blocks) = [mxp_relerr(R[I, J], ref[I, J]) for (I, J)
         q = [(1:4, 1:4), (5:8, 1:4), (1:4, 5:8), (5:8, 5:8)]
         blocks = length(P) == 2 ? q : [q; (9:16, 1:8); (1:8, 9:16); (9:16, 9:16)]
         tol = mxp_tol(Float16, n + 1)
-        if _recgemm_b50(name, S, S, C)
-            @test_broken (try recgemm!(S(-2.0e4), mxp_on(AT, A), mxp_on(AT, B), one(S), C)
-                              all(<=(tol), _recgemm_block_errs(Array(reconstruct_matrix(C)), ref, blocks)) catch; false end)
-            continue
-        end
         recgemm!(S(-2.0e4), mxp_on(AT, A), mxp_on(AT, B), one(S), C)
         @test all(<=(tol), _recgemm_block_errs(Array(reconstruct_matrix(C)), ref, blocks))
     end
 
-    # The leaf's own scale (src :42): its stored values are read directly, as reconstruct_matrix of a scaled Float32 leaf is Inf.
-    supports_float64(AT) && @testset "a scaled leaf takes alpha divided by its scale, $S operands" for S in backend_types(AT, (_recgemm_one(name),))
+    # The leaf's own scale (src :92): its stored values are read directly, as reconstruct_matrix of a scaled Float32 leaf is Inf.
+    supports_float64(AT) && @testset "a scaled leaf takes alpha divided by its scale, $S operands" for S in backend_types(AT, (Float16,))
         C0 = 1.0e39 .* (1 .+ rand(4, 4)) .* rand((-1, 1), 4, 4)
         C = FullMixedPrec(mxp_on(AT, copy(C0)); precisions=DataType[Float32])
         @test C.Base_scale > 1
         A, B = mxp_rand(S, 4, 2), mxp_rand(S, 2, 4)
         ref = 1.0e37 * Float64.(A) * Float64.(B) + 0.5 * C0
-        if _recgemm_b50(name, S, S, C)
-            @test_broken (try recgemm!(1.0e37, mxp_on(AT, A), mxp_on(AT, B), 0.5, C)
-                              mxp_relerr(Float64.(Array(C.Base)) .* C.Base_scale, ref) <= mxp_tol(Float32, 3) catch; false end)
-            continue
-        end
         recgemm!(1.0e37, mxp_on(AT, A), mxp_on(AT, B), 0.5, C)
         @test mxp_relerr(Float64.(Array(C.Base)) .* C.Base_scale, ref) <= mxp_tol(Float32, 3)
     end
 
-    # An update past floatmax of a Float16 off-diagonal block raises its scale, so the result stays finite (negative entries).
+    # A Float16 x Float16 result in (65504, 65520) rounds to floatmax in place; the redo in Float32 raises the scale.
+    @testset "a result just past floatmax(Float16) raises the scale" begin
+        A = Float16.(repeat([255.875 5.75], 4, 1))   # every entry of A * A' is 65505.08
+        C = FullMixedPrec(mxp_on(AT, zeros(Float32, 4, 4)); precisions=DataType[Float16, Float32])
+        recgemm!(1f0, mxp_on(AT, A), mxp_on(AT, copy(A')), 0f0, C)
+        @test C.A21_scale > 1
+        @test Float64(Array(C.A21)[1, 1]) * C.A21_scale ≈ 255.875^2 + 5.75^2 rtol=2mxp_u(Float16)
+    end
+
     @testset "an update that overflows a Float16 block raises its scale, $S operands" for S in backend_types(AT, (Float16, Float32, Float64))
         TC = supports_float64(AT) ? Float64 : Float32
         C = FullMixedPrec(mxp_on(AT, zeros(TC, 4, 4)); precisions=DataType[Float16, Float32])
         A, B = fill(S(-1000), 4, 4), fill(S(1000), 4, 4)
         ref = Float64.(A) * Float64.(B)
-        if _recgemm_b50(name, S, S, C)
-            @test_broken (try recgemm!(one(S), mxp_on(AT, A), mxp_on(AT, B), zero(S), C); mxp_relerr(reconstruct_matrix(C), ref) <= mxp_tol(Float16, 4) catch; false end)
-            continue
-        end
         recgemm!(one(S), mxp_on(AT, A), mxp_on(AT, B), zero(S), C)
         @test C.A12_scale > 1 && C.A21_scale > 1
         R = reconstruct_matrix(C)
@@ -156,18 +132,13 @@ _recgemm_block_errs(R, ref, blocks) = [mxp_relerr(R[I, J], ref[I, J]) for (I, J)
         @test s0 > 1
         A, B = S.(1.0e3 .* mxp_rand(Float64, 8, 8)), S.(1.0e3 .* mxp_rand(Float64, 8, 8))
         ref = -Float64.(A) * Float64.(B) + C0
-        if _recgemm_b50(name, S, S, C)
-            @test_broken (try recgemm!(-one(S), mxp_on(AT, A), mxp_on(AT, B), one(S), C)
-                              mxp_relerr(Array(reconstruct_matrix(C))[5:8, 1:4], ref[5:8, 1:4]) <= mxp_tol(Float16, 9) catch; false end)
-            continue
-        end
         recgemm!(-one(S), mxp_on(AT, A), mxp_on(AT, B), one(S), C)
         @test C.A21_scale > s0
         @test mxp_relerr(Array(reconstruct_matrix(C))[5:8, 1:4], ref[5:8, 1:4]) <= mxp_tol(Float16, 9)
     end
 
     # An Inf or NaN in A[6, 1] makes only row 6 non-finite; then beta = 0 over that C gives a finite result.
-    @testset "a $v in A, then beta = 0 over it, $S operands, precisions=$P" for v in (Inf, NaN), S in backend_types(AT, (_recgemm_one(name),)),
+    @testset "a $v in A, then beta = 0 over it, $S operands, precisions=$P" for v in (Inf, NaN), S in backend_types(AT, (Float16,)),
             P in (DataType[Float16, Float32], DataType[Float32])
         TC = supports_float64(AT) ? Float64 : Float32
         A, B, C0 = mxp_rand(S, 8, 3), mxp_rand(S, 3, 8), mxp_rand(TC, 8, 8)
@@ -178,17 +149,12 @@ _recgemm_block_errs(R, ref, blocks) = [mxp_relerr(R[I, J], ref[I, J]) for (I, J)
         rows = [1:5; 7:8]
         ref, mag = Float64.(A) * Float64.(B) + C0, abs.(Float64.(A)) * abs.(Float64.(B)) + abs.(C0)
         ref2, mag2 = Float64.(A2) * Float64.(B2), abs.(Float64.(A2)) * abs.(Float64.(B2))
-        if _recgemm_b50(name, S, S, C)
-            @test_broken (try recgemm!(one(S), mxp_on(AT, A), mxp_on(AT, B), one(S), C)
-                              all(!isfinite, Array(reconstruct_matrix(C))[6, :]) catch; false end)
-            continue
-        end
         recgemm!(one(S), mxp_on(AT, A), mxp_on(AT, B), one(S), C)
         R = Array(reconstruct_matrix(C))
         @test all(!isfinite, R[6, :])
-        @test _recgemm_ok(R[rows, :], ref[rows, :], mag[rows, :], E[rows, :], 3)
+        @test _recgemm_ok(R[rows, :], ref[rows, :], mag[rows, :], E[rows, :], 3; S, tf32=_rg_tf32(name, C))
         recgemm!(1, mxp_on(AT, A2), mxp_on(AT, B2), 0, C)
-        @test _recgemm_ok(reconstruct_matrix(C), ref2, mag2, E, 3)
+        @test _recgemm_ok(reconstruct_matrix(C), ref2, mag2, E, 3; S, tf32=_rg_tf32(name, C))
     end
 
     # alpha = 0: A and B are not read, so an Inf in a Float16 operand leaves beta * C (R / 2 is exact).
@@ -198,7 +164,7 @@ _recgemm_block_errs(R, ref, blocks) = [mxp_relerr(R[I, J], ref[I, J]) for (I, J)
         A[rand(1:8), rand(1:4)] = Inf
         C = FullMixedPrec(mxp_on(AT, copy(C0)); precisions=DataType[Float16, Float32])
         E = mxp_eltype_map(C)
-        if name == "CUDA" || _recgemm_b50(name, Float16, Float16, C)   # CUDA: B16, cublasGemmEx reads A and B
+        if name == "CUDA"   # CUDA: B16, cublasGemmEx reads A and B
             @test_broken (try recgemm!(zero(TC), mxp_on(AT, A), mxp_on(AT, B), TC(2), C)
                               mxp_storage_ok(Array(reconstruct_matrix(C)) ./ 2, C0, E) catch; false end)
         else
@@ -255,8 +221,7 @@ _recgemm_block_errs(R, ref, blocks) = [mxp_relerr(R[I, J], ref[I, J]) for (I, J)
                           Array(reconstruct_matrix(C)); false catch e; e isa ArgumentError end)
     end
 
-    # The threaded and sequential runs give the same bits on the CPU (the quadrant updates touch disjoint blocks);
-    # on a GPU each task has its own stream, and cuBLAS is bitwise reproducible only on one stream.
+    # Same bits on the CPU (disjoint quadrants); on a GPU each task has its own stream, and cuBLAS is bitwise reproducible only on one.
     @testset "parallel and sequential give the same result" begin
         n = 16
         A, B, C0 = mxp_rand(Float32, n, n), mxp_rand(Float32, n, n), mxp_rand(Float32, n, n)
@@ -317,7 +282,7 @@ _recgemm_block_errs(R, ref, blocks) = [mxp_relerr(R[I, J], ref[I, J]) for (I, J)
         E = mxp_eltype_map(C)
         ref = Float64.(D[1:2:2n-1, :]) * Float64.(B) + C0
         mag = abs.(Float64.(D[1:2:2n-1, :])) * abs.(Float64.(B)) + abs.(C0)
-        if name == "AMDGPU" || _recgemm_b50(name, Float16, Float16, C)   # B15 on AMDGPU (from reading); CUDA copies such views
+        if name == "AMDGPU"   # B15 on AMDGPU (from reading); CUDA copies such views
             @test_broken (try recgemm!(one(TC), view(mxp_on(AT, D), 1:2:2n-1, :), mxp_on(AT, B), one(TC), C)
                               _recgemm_ok(reconstruct_matrix(C), ref, mag, E, k) catch; false end)
         else
@@ -390,5 +355,6 @@ end
     C = FullMixedPrec(mxp_on(AT, copy(C0)); precisions=P)
     recgemm!(1f0, mxp_on(AT, A), mxp_on(AT, B), 1f0, C)
     Ad, Bd = Float64.(A), Float64.(B)
-    @test _recgemm_ok(reconstruct_matrix(C), Ad * Bd + C0, abs.(Ad) * abs.(Bd) + abs.(C0), mxp_eltype_map(C), n)   # per element: the top off-diagonal slivers are small
+    @test _recgemm_ok(reconstruct_matrix(C), Ad * Bd + C0, abs.(Ad) * abs.(Bd) + abs.(C0), mxp_eltype_map(C), n;   # per element: the top off-diagonal slivers are small
+                      S=Float32, tf32=_rg_tf32(name, C))
 end

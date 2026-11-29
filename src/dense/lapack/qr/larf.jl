@@ -34,6 +34,8 @@ This is a low-level computational routine used internally by higher-level
 QR factorization algorithms. The workspace array must be properly allocated.
 """
 function larf!(side::Char, m::Integer, n::Integer, v::AbstractVector{T}, incv::Integer, tau::T, C::AbstractMatrix{T}, work::AbstractVector{T}) where {T}
+    side = uppercase(side)   # flags in either case, as BLAS and LAPACK take them
+    side in ('L', 'R') || throw(ArgumentError("Invalid side parameter: '$side'. Must be 'L' or 'R'"))   # any other side would be read as 'R'
     one0 = oneunit(eltype(C))
     zero0 = zero(eltype(C))
 
@@ -187,6 +189,7 @@ true
 ```
 """
 function larf!(side::Char,  v::AbstractVector{T}, incv::Integer, tau::T, C::AbstractMatrix{T}) where {T}
+    side = uppercase(side)   # flags in either case, as BLAS and LAPACK take them
     m, n = size(C)
     # Input validation with descriptive error messages
     if side == 'L'

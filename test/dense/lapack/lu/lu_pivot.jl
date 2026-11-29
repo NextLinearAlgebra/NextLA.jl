@@ -1,6 +1,6 @@
 # LU with pivoting on a NextLAMatrix, getrf2!, geru!, laswp (src/dense/lapack/lu/lu_pivot.jl); CPU only; Float16 through the generic path.
 
-test_params(m = "rows of A", n = "columns of A (rows for laswp)")   # the number options it takes (--params)
+test_params(m = "rows of A", n = "columns of A")   # the number options it takes (--params)
 
 function _lu_factors(F)
     m, n = size(F.factors)
@@ -27,7 +27,7 @@ cpu_wanted() && @testset "LU on a NextLAMatrix" begin
                                ("generic_lufact!", NoPivot()), ("generic_lufact!", RowNonZero()),
                                ("generic_lufact!", RowMaximum()), ("generic_lufact!", CompletePivoting())),
             (m, n) in test_cases((:m, :n), _LU_SHAPES), kind in (:matrix1, :matrix2)
-        pivots = pivot isa Union{NoPivot, RowNonZero} ? false : true
+        pivots = !(pivot isa Union{NoPivot, RowNonZero})
         big_scale, big_cond = T === Float16 ? (10, 1e3) : (1e3, 1e6)   # Float16 overflows past 65504
         A = !pivots ? (kind == :matrix1 ? _lu_dominant(T, m, n) : _lu_dominant(T, m, n) .* T(big_scale)) :
             randsvd(T, m, n; cond = kind == :matrix1 ? 1e2 : big_cond, mode = kind == :matrix1 ? :geometric : :one_large)
@@ -80,7 +80,7 @@ end
 # getrf2! returns (A, ipiv, info) on every path, including the early exits and singular blocks.
 cpu_wanted() && @testset "getrf2! returns (A, ipiv, info) on every path" begin
     for T in test_types(TEST_TYPES)
-        # quick return: the path that crashed the caller
+        # quick return (0×0)
         A = zeros(T, 0, 0)
         Af, ipiv, info = NextLA.getrf2!(A, Int[], 0)
         @test Af === A
@@ -119,4 +119,16 @@ cpu_wanted() && @testset "getrf2! returns (A, ipiv, info) on every path" begin
 
     # getrf2! takes BLAS types only.
     @test_throws MethodError NextLA.getrf2!(Float16[4 1; 1 3], Vector{Int}(undef, 2), 0)
+end
+
+# getc2! on 0×0 and 1×1 returns its LU; a tiny 1×1 pivot is set to smlnum with info = 1.
+cpu_wanted() && @testset "getc2! on 0×0 and 1×1, $T" for T in test_types((Float32, Float64))
+    F = getc2!(NextLAMatrix{T}(zeros(T, 0, 0)), CompletePivoting())
+    @test F isa NextLA.LU && isempty(F.ipiv) && isempty(F.jpiv) && F.info == 0
+    F = getc2!(NextLAMatrix{T}(fill(T(3), 1, 1)), CompletePivoting())
+    @test F.factors == fill(T(3), 1, 1) && F.ipiv == [1] && F.jpiv == [1] && F.info == 0
+    tiny = fill(floatmin(T), 1, 1)   # below smlnum = floatmin / eps
+    @test_throws LinearAlgebra.SingularException getc2!(NextLAMatrix{T}(copy(tiny)), CompletePivoting())
+    F = getc2!(NextLAMatrix{T}(copy(tiny)), CompletePivoting(); allowsingular=true)
+    @test F.info == 1 && F.factors[1, 1] > floatmin(T)
 end

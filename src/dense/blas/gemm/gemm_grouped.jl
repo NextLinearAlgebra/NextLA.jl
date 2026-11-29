@@ -21,7 +21,7 @@ end
     GroupedGemmTask{typeof(A),typeof(B),typeof(C),promote_type(typeof(alpha), typeof(beta))}(
         transA, transB, alpha, A, B, beta, C)
 
-"""Whether a backend has the heterogeneous grouped-GEMM interface used by compressed FTLR.
+"""Whether a backend has the heterogeneous grouped-GEMM interface (one call over a batch of differently sized products).
 
 # Examples
 ```jldoctest

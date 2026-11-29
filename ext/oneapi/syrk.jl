@@ -49,6 +49,8 @@ function NextLA.syrk!(uplo::Char,
                       A::oneAPI.oneStridedVecOrMat{<:Any},
                       beta,
                       C::oneAPI.oneStridedMatrix{<:Any})
+    uplo, trans = uppercase(uplo), uppercase(trans)   # flags in either case, as BLAS and LAPACK take them
+    trans in ('N', 'T', 'C') || throw(ArgumentError("Unsupported transpose flag `$trans`"))   # the vendor wrapper reads any other as 'T'
     oneMKL.syrk!(uplo, trans, alpha, A, beta, C)
     return C
 end
@@ -59,6 +61,7 @@ function NextLA.syrk_batched!(uplo::Char,
                               A::AbstractVector{<:oneAPI.oneArray{<:Any,2}},
                               beta,
                               C::AbstractVector{<:oneAPI.oneArray{<:Any,2}})
+    uplo, trans = uppercase(uplo), uppercase(trans)   # flags in either case, as BLAS and LAPACK take them
     @warn "syrk_batched! has no native batched SYRK here; looping syrk!" backend = "oneAPI" layout = :pointer
     return NextLA._syrk_batched_fallback!(uplo, trans, alpha, A, beta, C)
 end
@@ -69,12 +72,7 @@ function NextLA.syrk_batched!(uplo::Char,
                               A::oneAPI.oneStridedArray{<:Any,3},
                               beta,
                               C::oneAPI.oneStridedArray{<:Any,3})
+    uplo, trans = uppercase(uplo), uppercase(trans)   # flags in either case, as BLAS and LAPACK take them
     _syrk_strided_batched_native!(uplo, trans, alpha, A, beta, C)
     return C
 end
-
-# recsyrk!'s Float16 updates (src/dense/blas/syrk/recsyrk.jl). oneAPI has no gemmEx!, so the
-# multiply goes through gemm! -- mul! on the device -- as vicki-development's
-# recsyrk_dev.jl did with oneMKL.gemm!. Never executed: no Intel GPU here.
-NextLA._syrk_half_gemm!(alpha, A, B, beta, C::oneAPI.oneStridedMatrix) =
-    NextLA.gemm!('N', 'T', alpha, A, B, beta, C)

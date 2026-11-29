@@ -1,4 +1,4 @@
-# The precision policy (src/dense/blas/gemm/gemm_precision.jl).
+# precision_gemm!, precision_gemm_batched! and the signature table (src/dense/blas/gemm/gemm_precision.jl).
 
 test_params(m = "rows of C", n = "columns of C", k = "inner dimension")   # the number options it takes (--params)
 
@@ -32,6 +32,7 @@ function _gp_modes(name, AT)
     return Tuple(c for c in modes if length(backend_types(AT, unique(c[1:2]))) == length(unique(c[1:2])))
 end
 
+# Metal and oneAPI have no gemmEx!, which precision_gemm! calls on a device, so they are not run.
 for (backend_name, ArrayType, synchronize) in filter(b -> b[1] in ("CPU", "CUDA", "AMDGPU"), available_backends())
     @testset "PRECISION GEMM [$backend_name]" begin
         # Accuracy of every signature the backend takes, small and big (n, 2n, 4n), against a Float64 reference.
@@ -91,10 +92,10 @@ cpu_wanted() && @testset "precision signatures the table claims" begin
     @test sig(Float16, Float16, Float16, Float16)
     @test sig(Float16, Float16, Float32, Float32)
 
-    # Int8 operands into Int32 are allowed
+    # Int8 operands into Int32 are allowed.
     @test sig(Int8, Int8, Int32, Int32)
 
-    # signatures that stay refused
+    # Signatures that stay refused.
     @test !sig(Float32, Float32, Float64, Float64)
     @test !sig(Float64, Float64, Float64, Float32)
     @test !sig(ComplexF32, ComplexF32, ComplexF32, ComplexF32)
