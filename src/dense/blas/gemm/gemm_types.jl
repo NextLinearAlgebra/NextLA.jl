@@ -13,8 +13,7 @@ other fast-math settings.
 
 `NextLA` separates its primary BLAS surface from the advanced `Ex` interfaces:
 
-1. Ordinary dense GEMM is intentionally left to the backend itself, e.g.
-   `C = A * B` for dense matrices.
+1. Ordinary dense GEMM is `gemm!`, which forwards to `mul!`.
 2. `gemm_batched!` provides the batched GEMM surface used by TLR algorithms.
 3. `NextLA.gemmEx!` and `NextLA.gemmEx_batched!` are advanced APIs for
    mixed-type GEMM where the result storage may differ from the operand
@@ -77,7 +76,6 @@ not run on a device.
 
 TF32 is reached through `precision_gemm!` and its batched siblings with the
 `TF32()` mode rather than a `compute_type`, and only CUDA implements it.
-these APIs for now.
 """
 const GEMM_COMPUTE_TYPES = (
     Float16,

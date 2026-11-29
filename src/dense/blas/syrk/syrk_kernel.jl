@@ -45,12 +45,14 @@ export SYRK_KERNEL!
     i,  j  = @index(Local, NTuple)
 
     TILE_DIM = @uniform @groupsize()[1]
+    # Float16 is summed in Float32 and rounded once on store, as the matmul kernel does.
+    TAcc = @uniform eltype(C) === Float16 ? Float32 : eltype(C)
 
-    tile1 = @localmem eltype(C) (TILE_DIM + BANK, TILE_DIM)
-    tile2 = @localmem eltype(C) (TILE_DIM + BANK, TILE_DIM)
+    tile1 = @localmem TAcc (TILE_DIM + BANK, TILE_DIM)
+    tile2 = @localmem TAcc (TILE_DIM + BANK, TILE_DIM)
 
-    outval = @private eltype(C) 1
-    @inbounds outval[1] = zero(eltype(C))
+    outval = @private TAcc 1
+    @inbounds outval[1] = zero(TAcc)
 
     @uniform NUM_TILES = ceil(Int, M / TILE_DIM)
 
@@ -62,14 +64,14 @@ export SYRK_KERNEL!
         if I <= N && K <= M
             @inbounds tile1[i, j] = (trans == 'N' || trans == 'n') ? A[I, K] : A[K, I]
         else
-            @inbounds tile1[i, j] = zero(eltype(C))
+            @inbounds tile1[i, j] = zero(TAcc)
         end
 
         K = t * TILE_DIM + i
         if K <= M && J <= N
             @inbounds tile2[i, j] = (trans == 'N' || trans == 'n') ? A[J, K] : A[K, J]
         else
-            @inbounds tile2[i, j] = zero(eltype(C))
+            @inbounds tile2[i, j] = zero(TAcc)
         end
 
         @synchronize
@@ -77,7 +79,7 @@ export SYRK_KERNEL!
         I = (gi - 1) * TILE_DIM + i
         J = (gj - 1) * TILE_DIM + j
         if I <= N && J <= N
-            tmp = zero(eltype(C))
+            tmp = zero(TAcc)
             @simd for k in 1:TILE_DIM
                 @inbounds tmp += tile1[i, k] * tile2[k, j]
             end
@@ -91,18 +93,22 @@ export SYRK_KERNEL!
     J = (gj - 1) * TILE_DIM + j
     in_triangle = (uplo == 'L' || uplo == 'l') ? I >= J : I <= J
     if I <= N && J <= N && in_triangle
-        @inbounds C[I, J] = alpha * outval[1] + beta * C[I, J]
+        # beta = 0 never reads C (it may hold NaN), as BLAS; a Float16 C is widened so the sum rounds once.
+        c = iszero(beta) ? zero(TAcc) : TAcc(@inbounds C[I, J])
+        @inbounds C[I, J] = alpha * outval[1] + beta * c
     end
 end
 
 """
     SYRK_KERNEL!(uplo, trans, alpha, A, beta, C)
 
-Symmetric rank-k update `C := alpha * op(A) * op(A)' + beta * C`, computed with
+Symmetric rank-k update `C := alpha * op(A) * transpose(op(A)) + beta * C`, computed with
 KernelAbstractions rather than a vendor BLAS.
 
 Only the `uplo` triangle of `C` is written; the other is left exactly as it
-was. `trans` selects `op(A) = A` (`'N'`) or `op(A) = Aᵀ` (`'T'`).
+was. `trans` selects `op(A) = A` (`'N'`) or `op(A) = Aᵀ` (`'T'`). The flags
+are accepted in either case. `beta = 0` does not read `C`, and Float16 is
+summed in Float32 and rounded once.
 
 Unlike [`syrk!`](@ref) this needs no backend library, so it is the path to use
 on a backend with no native SYRK, or for an element type the vendor does not

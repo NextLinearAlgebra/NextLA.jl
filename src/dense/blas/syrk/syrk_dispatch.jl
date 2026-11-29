@@ -14,9 +14,10 @@ end
 
 Perform a symmetric rank-k update and store the result in `C`:
 
-`C := alpha * op(A) * op(A)' + beta * C`
+`C := alpha * op(A) * transpose(op(A)) + beta * C`
 
-where `op(A)` is determined by `trans`.
+where `op(A)` is determined by `trans`. SYRK uses a transpose, not an adjoint,
+also for complex `A`.
 
 `uplo` selects which triangle of `C` is updated:
 - `'U'`: upper triangle
@@ -25,7 +26,7 @@ where `op(A)` is determined by `trans`.
 `trans` may be:
 - `'N'`: no transpose
 - `'T'`: transpose
-- `'C'`: adjoint
+- `'C'`: for real types only, where it means `'T'`
 
 ## Notes
 - On the CPU, `syrk!` is a thin wrapper around `LinearAlgebra.BLAS.syrk!`.

@@ -12,7 +12,8 @@ CurrentModule = NextLA
 - [`gemm_batched!`](@ref) and [`gemmEx_batched!`](@ref) — many independent products in one call,
   from a vector of matrices or a 3-D strided array.
 - Grouped GEMM — batches of products with different shapes.
-- [`recgemm!`](@ref) — recursive GEMM; its mixed-precision method is documented under
+- [`recgemm!`](@ref) — one GEMM that picks the accumulation type by itself (`Float32` for `Float16`
+  storage); its recursive mixed-precision method is documented under
   [Mixed-precision BLAS](@ref).
 - [`GEMM_ADD!`](@ref) / [`GEMM_SUB!`](@ref) — the tiled KernelAbstractions kernel.
 

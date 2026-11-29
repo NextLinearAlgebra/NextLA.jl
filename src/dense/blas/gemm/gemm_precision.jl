@@ -126,6 +126,7 @@ true
 """
 function precision_gemm_batched!(transA, transB, alpha, A, B, beta, C,
                                  mode::AbstractGEMMComputeMode)
+    transA, transB = uppercase(transA), uppercase(transB)   # BLAS takes either case
     isempty(C) && return C
     backend = _batch_backend(C)
     validate_gemm_signature(
@@ -159,6 +160,7 @@ function precision_gemm_batched_ptrs!(transA, transB, alpha,
                                       Cd::BatchPtrDescriptor, Cref::AbstractMatrix,
                                       batch_count::Integer,
                                       mode::AbstractGEMMComputeMode)
+    transA, transB = uppercase(transA), uppercase(transB)   # BLAS takes either case
     batch_count <= 0 && return Cd
     backend = get_backend(Cref)
     validate_gemm_signature(backend, eltype(Aref), eltype(Bref), eltype(Cref), mode)
@@ -182,6 +184,7 @@ true
 """
 function precision_gemm!(transA, transB, alpha, A, B, beta, C,
                          mode::AbstractGEMMComputeMode)
+    transA, transB = uppercase(transA), uppercase(transB)   # BLAS takes either case
     backend = get_backend(C)
     validate_gemm_signature(backend, eltype(A), eltype(B), eltype(C), mode)
     return _gemm_compute!(mode, transA, transB, alpha, A, B, beta, C)

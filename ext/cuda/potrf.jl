@@ -1,5 +1,9 @@
 function NextLA.potrf_batched!(uplo::Char,
                               Av::AbstractVector{<:CUDA.StridedCuMatrix{T}}) where {T}
+    isempty(Av) && return Av, Cint[]   # an empty batch: nothing to factor
+    # Members of different sizes: one factorization each (the batched call reads Av[1]'s size).
+    T <: Union{Float32, Float64, ComplexF32, ComplexF64} && !all(A -> size(A) == size(first(Av)), Av) &&
+        return Av, Cint[Cint(last(NextLA.potrf!(uplo, A))) for A in Av]
     eltype(Av) <: CUDA.CuArray && return CUSOLVER.potrfBatched!(uplo, Av)
 
     # CUSOLVER's batched-pointer path (`unsafe_batch`) only accepts literal
@@ -21,5 +25,11 @@ end
 
 function NextLA.potrf!(uplo::Char, A::CUDA.StridedCuMatrix{T}) where {T<:Union{Float32,Float64,ComplexF32,ComplexF64}}
     NextLA._potrf_dims(uplo, A)
+    if _rowstrided(A)
+        Ac = copy(A)
+        _, info = CUSOLVER.potrf!(uplo, Ac)
+        A .= Ac
+        return A, info
+    end
     return CUSOLVER.potrf!(uplo, A)
 end

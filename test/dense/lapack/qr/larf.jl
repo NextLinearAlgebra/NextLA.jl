@@ -1,53 +1,72 @@
+# larf! (src/dense/lapack/qr/larf.jl): C := (I - τ v vᴴ) C, or C (I - τ v vᴴ).
+
+test_params(m = "rows of C", n = "columns of C")   # the number options it takes (--params)
+
+# Largest |C - exact| / (gauge eps (k + 2)) per element: the dot-product bound γ_k with a margin.
+function _larf_ratio(C, side, v, τ, C0)
+    Vb, Cb, t = big.(v), big.(C0), big(τ)
+    k = length(v)
+    exact = side == 'L' ? Cb .- t .* Vb * (Vb' * Cb) : Cb .- t .* (Cb * Vb) * Vb'
+    gauge = side == 'L' ? abs.(Cb) .+ abs(t) .* abs.(Vb) * (abs.(Vb)' * abs.(Cb)) :
+                          abs.(Cb) .+ abs(t) .* (abs.(Cb) * abs.(Vb)) * abs.(Vb)'
+    err = abs.(big.(Array(C)) .- exact)
+    return Float64(maximum(ifelse.(iszero.(gauge), err, err ./ gauge); init=big(0)) / (big(eps(real(eltype(C0)))) * (k + 2)))
+end
+
 for (backend_name, ArrayType, synchronize) in available_backends()
     @testset "LARF [$backend_name]" begin
-        @testset "$T" for T in TEST_TYPES
-                rtol = test_rtol(T)
+        # Both sides, square and rectangular, v with stride 1 and 2.
+        @testset "$T, side=$side, incv=$incv" for T in backend_types(ArrayType, (Float16, TEST_TYPES...)), side in test_flags(:side, ('L', 'R')), incv in (1, 2)
+            for (m, n) in test_cases((:m, :n), ((1, 1), (5, 4), (4, 5), (33, 20), (100, 7)))
+                k = side == 'L' ? m : n
+                vfull = randn(T, 1 + (k - 1) * incv)
+                τ, C0 = randn(T), randn(T, m, n)
+                Cd = ArrayType(copy(C0))
+                NextLA.larf!(side, m, n, ArrayType(vfull), incv, τ, Cd, ArrayType(zeros(T, side == 'L' ? n : m)))
+                synchronize(Cd)
+                @test _larf_ratio(Cd, side, vfull[1:incv:end], τ, C0) <= 1
+            end
+        end
 
-                @testset "side=$side, m=$m, n=$n" for side in ['L', 'R'],
-                                                       (m, n) in [(1, 1), (5, 4), (10, 8), (20, 15)]
-                    v_len = side == 'L' ? m : n
-                    C_init = randn(T, m, n)
-                    C_orig = copy(C_init)
-                    v = ArrayType(randn(T, v_len))
-                    tau = randn(T)
-                    work = ArrayType(zeros(T, side == 'L' ? n : m))
-                    C = ArrayType(copy(C_init))
+        @testset "τ = 0 leaves C unchanged, $T" for T in backend_types(ArrayType, (Float16, TEST_TYPES...))
+            C0 = randn(T, 6, 5)
+            Cd = ArrayType(copy(C0))
+            @test NextLA.larf!('L', 6, 5, ArrayType(randn(T, 6)), 1, zero(T), Cd, ArrayType(zeros(T, 5))) === Cd   # C is returned on every path
+            @test Array(Cd) == C0
+        end
 
-                    NextLA.larf!(side, m, n, v, 1, tau, C, work)
-                    synchronize(C)
+        # C a view inside a larger matrix: only the view changes.
+        @testset "C a view, $T" for T in backend_types(ArrayType, TEST_TYPES)
+            Big0 = randn(T, 7, 6)
+            v, τ = randn(T, 4), randn(T)
+            Bd = ArrayType(copy(Big0))
+            NextLA.larf!('L', 4, 3, ArrayType(v), 1, τ, view(Bd, 2:5, 3:5), ArrayType(zeros(T, 3)))
+            B = Array(Bd)
+            @test _larf_ratio(B[2:5, 3:5], 'L', v, τ, Big0[2:5, 3:5]) <= 1
+            outside = trues(7, 6); outside[2:5, 3:5] .= false
+            @test B[outside] == Big0[outside]
+        end
 
-                    v_cpu = Array(v)
-                    H = I - tau * (v_cpu * v_cpu')
-                    C_ref = side == 'L' ? H * C_orig : C_orig * H
-                    @test Array(C) ≈ C_ref rtol=rtol
-                end
+        @testset "m = 0" begin
+            T = supports_float64(ArrayType) ? Float64 : Float32
+            @test (NextLA.larf!('L', 0, 3, ArrayType(zeros(T, 0)), 1, T(0.5), ArrayType(zeros(T, 0, 3)), ArrayType(zeros(T, 3))); true)
+        end
 
-                @testset "Helper matches kernel" begin
-                    m, n = 10, 8
-                    C_init = randn(T, m, n)
-                    v = ArrayType(randn(T, m))
-                    tau = randn(T)
-                    C1 = ArrayType(copy(C_init))
-                    work = ArrayType(zeros(T, n))
-                    NextLA.larf!('L', m, n, v, 1, tau, C1, work)
-                    synchronize(C1)
+        @testset "the short form equals the long form, side=$side" for side in test_flags(:side, ('L', 'R'))
+            T = supports_float64(ArrayType) ? Float64 : Float32
+            C0 = randn(T, 10, 8)
+            v, τ = randn(T, side == 'L' ? 10 : 8), randn(T)
+            C1, C2 = ArrayType(copy(C0)), ArrayType(copy(C0))
+            NextLA.larf!(side, 10, 8, ArrayType(v), 1, τ, C1, ArrayType(zeros(T, side == 'L' ? 8 : 10)))
+            NextLA.larf!(side, ArrayType(v), 1, τ, C2)
+            @test Array(C1) == Array(C2)
+        end
 
-                    C2 = ArrayType(copy(C_init))
-                    NextLA.larf!('L', v, 1, tau, C2)
-                    synchronize(C2)
-
-                    @test Array(C1) ≈ Array(C2) rtol=rtol
-                end
-
-                @testset "τ=0 leaves C unchanged" begin
-                    C_init = randn(T, 6, 5)
-                    C = ArrayType(copy(C_init))
-                    v = ArrayType(randn(T, 6))
-                    work = ArrayType(zeros(T, 5))
-                    NextLA.larf!('L', 6, 5, v, 1, zero(T), C, work)
-                    synchronize(C)
-                    @test Array(C) == C_init
-                end
+        @testset "the short form checks its arguments" begin
+            T = supports_float64(ArrayType) ? Float64 : Float32
+            @test_throws ArgumentError NextLA.larf!('X', ArrayType(randn(T, 3)), 1, T(0.5), ArrayType(randn(T, 3, 2)))
+            @test_throws ArgumentError NextLA.larf!('L', ArrayType(randn(T, 4)), 1, T(0.5), ArrayType(randn(T, 3, 2)))
+            @test_throws ArgumentError NextLA.larf!('R', ArrayType(randn(T, 3)), 1, T(0.5), ArrayType(randn(T, 3, 2)))
         end
     end
 end

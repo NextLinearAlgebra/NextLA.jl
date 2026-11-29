@@ -17,20 +17,13 @@ conjugate of y is used in the outer product.
 - `A`: m×n matrix to be updated in-place
 
 # Algorithm
-The algorithm efficiently computes the outer product by:
-1. For each column j, compute temp = alpha * conj(y[j])
-2. If temp ≠ 0, update column j: A[:,j] += temp * x
-3. Skip columns where y[j] = 0 to avoid unnecessary computation
+The update is one broadcast, so it runs on GPU arrays. It returns early when
+`alpha == 0` or `A` is empty.
 
 # Input Validation
-- Matrix A must have non-negative dimensions
-- Vectors x and y must have lengths matching A dimensions
-- All inputs must have compatible numeric types
-
-# Performance Notes
-- Optimized for cache efficiency by operating column-wise
-- Skips zero elements in y to minimize operations
-- In-place operation minimizes memory allocation
+- The lengths of `x` and `y` must match the rows and columns of `A`; otherwise
+  it throws `ArgumentError`.
+- `alpha`, `x`, `y` and `A` must share one element type.
 
 # Examples
 ```jldoctest
@@ -58,7 +51,7 @@ function gerc!(alpha::T, x::AbstractVector{T}, y::AbstractVector{T}, A::Abstract
 
     # Early return for degenerate cases
     if m == 0 || n == 0 || alpha == zero(T)
-        return
+        return A
     end
 
     # Rank-1 update: A := A + alpha * x * y^H (GPU-agnostic: broadcast instead of scalar indexing)

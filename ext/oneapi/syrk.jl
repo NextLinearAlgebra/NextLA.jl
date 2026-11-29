@@ -17,6 +17,7 @@ function _syrk_strided_batched_native!(uplo::Char,
                                        C::oneAPI.oneStridedArray{T,3}) where {T}
     size(A, 3) == size(C, 3) || size(A, 3) == 1 ||
         throw(DimensionMismatch("syrk_batched!: A and C batch sizes are incompatible"))
+    size(C, 3) == 0 && return C   # an empty batch: nothing to read (B51)
     n, k = NextLA._syrk_dims(uplo, trans, @view(A[:, :, 1]), @view(C[:, :, 1]))
     lda = max(1, stride(A, 2))
     ldc = max(1, stride(C, 2))

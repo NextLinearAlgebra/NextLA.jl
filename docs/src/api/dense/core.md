@@ -8,10 +8,10 @@ Types and helpers in `src/dense/core` that the rest of NextLA builds on.
 
 ## `NextLAMatrix`
 
-`NextLAMatrix{T}(data::Matrix{T})` wraps a dense matrix so that `LinearAlgebra.lu!` on it runs
-NextLA's own pivoted LU ([`getrf2!`](@ref)) and `LinearAlgebra.BLAS.axpy!` runs NextLA's `axpy!`.
-The other `LinearAlgebra.BLAS` calls on it (`gemv!`, `gemm!`, `trmm!`, `trsm!`, `syrk!`, `herk!`,
-`syr2k!`, `her2k!`) pass the wrapped matrix to the system BLAS.
+`NextLAMatrix(data)` (or `NextLAMatrix{T}(data)`) wraps a dense matrix so that `LinearAlgebra.lu!` on
+it runs NextLA's own pivoted LU ([`getrf2!`](@ref)) for `Float32`, `Float64`, `ComplexF32` and
+`ComplexF64`, and `LinearAlgebra.BLAS.axpy!` runs NextLA's `axpy!`. The BLAS calls `gemm!`, `syrk!`,
+`herk!`, `syr2k!` and `her2k!` on it pass the wrapped matrix to the system BLAS.
 
 ```jldoctest
 using NextLA, LinearAlgebra
@@ -45,7 +45,9 @@ The example stands on its own and ends with a check that prints `true`.
 
 ### Solving a system through `NextLAMatrix`
 
-`lu!` on a `NextLAMatrix` returns an ordinary `LinearAlgebra.LU`, so `\` solves with it.
+For `Float32`, `Float64`, `ComplexF32` and `ComplexF64` with the default pivoting, `lu!` on a
+`NextLAMatrix` returns an ordinary `LinearAlgebra.LU`, so `\` solves with it; other types and pivot
+choices return a `NextLA.LU`.
 
 ```jldoctest
 using NextLA, LinearAlgebra

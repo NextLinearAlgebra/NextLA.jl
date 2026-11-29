@@ -46,9 +46,11 @@ The `precisions` vector gives one type per level, from the top down:
 - `precisions[end]` is used for the leaves (the diagonal blocks where recursion stops) and is the
   container's element type `T_Base`.
 
-Recursion stops when one precision is left or a block is `1 × 1`. So
+Recursion stops when one precision is left or a block is `1 × 1`. So for a `FullMixedPrec`,
 `precisions = DataType[Float16, Float32, Float64]` stores the two largest off-diagonal blocks in
-`Float16`, the next four in `Float32`, and four `Float64` leaves of size about `n/4`.
+`Float16`, the next four in `Float32`, and four `Float64` leaves of size about `n/4`. A
+`SymmMixedPrec` or `TriMixedPrec` stores one off-diagonal block per split: one in `Float16` and two
+in `Float32`.
 
 ### Rules for `precisions`
 
@@ -67,7 +69,8 @@ Recursion stops when one precision is left or a block is `1 × 1`. So
 
 All of them are `AbstractMatrix` subtypes, so `size`, `M[i, j]` and `eltype` work, and
 [`reconstruct_matrix`](@ref) copies the container back into a dense matrix of type `T_Base`.
-`transpose(M)` and `M'` return a lazy transposed wrapper.
+`transpose(M)` and `M'` return a lazy transposed wrapper, except for a `SymmMixedPrec`, which is its
+own transpose: they return `M` itself.
 
 Each example on this page stands on its own and ends with a check that prints `true`. They are run
 as doctests every time the documentation is built.
@@ -94,11 +97,15 @@ storage type is stored as `A_block / s`, and reads return `stored * s`. Unscaled
 `s = 1`.
 
 - Scale factors are always `Float32`.
-- A block that would need a scale beyond `floatmax(Float32)` throws an `ArgumentError`, rather than
-  being stored as `Inf`.
-- Updates (GEMM, SYRK, solves) that push a block past the range of its type raise its scale.
-- Leaves of [`lu_recursive!`](@ref) and [`potrf_recursive!`](@ref) must be unscaled, since a single
-  scale cannot represent both factors; a scaled leaf throws an `ArgumentError`.
+- A block that would need a scale beyond `floatmax(Float32)` throws an `ArgumentError`, when the
+  container is built and when an update would raise the scale that far.
+- Updates (GEMM, SYRK) of an off-diagonal block narrower than `Float32`, and solves of an
+  off-diagonal block narrower than the leaves, raise the block's scale when the result passes the
+  range of its type. Leaves and wider blocks keep their scale, and an update whose result overflows
+  the `Float32` working copy itself is stored as `Inf` without an error.
+- Leaves of [`lu_recursive!`](@ref) and [`potrf_recursive!`](@ref) must be unscaled: one scale
+  cannot hold both `L` and `U`, and a Cholesky factor does not scale with its block. A scaled leaf
+  throws an `ArgumentError`.
 
 The same block quantization is available on its own:
 
@@ -149,8 +156,11 @@ of `Float32`, so the result is always a valid `precisions` argument when `U` con
 ## Routines
 
 The routines below extend the dense NextLA functions of the same name with methods for the
-containers. They walk the block tree, call the dense routines on the leaves and GEMM on the
-off-diagonal blocks, and run independent halves on separate threads for large matrices.
+containers. They walk the block tree, call the dense routines on the leaves and GEMM or a
+triangular solve on the off-diagonal blocks. [`recgemm!`](@ref), [`recsyrk!`](@ref) and
+[`lu_recursive!`](@ref) run independent parts as concurrent tasks for large matrices: on a GPU each
+task has its own stream, so their kernels can overlap; on the CPU they take turns, so they do not
+compete with BLAS's own threads.
 
 | Routine                                                      | Container argument    | Computes                                      |
 |:-------------------------------------------------------------|:----------------------|:----------------------------------------------|
@@ -205,6 +215,9 @@ true
 - **`uplo` must match.** For `SymmMixedPrec` and `TriMixedPrec`, `unified_rectrxm!` requires
   `uplo == A.uplo` and throws an `ArgumentError` otherwise, since only that triangle is stored.
 - **Transposes.** To solve with `Aᵀ`, pass `trans = 'T'` rather than `transpose(A)`.
+  [`unified_rectrxm!`](@ref) and [`lu_recursive!`](@ref) throw an `ArgumentError` for a transposed
+  container (a `SymmMixedPrec` is its own transpose, so it passes unchanged), and so does
+  [`recgemm!`](@ref) for a transposed `C`.
 - **Recovering a Cholesky factor.** After `potrf_recursive!(M)`, use
   `reconstruct_matrix(TriMixedPrec(M))` for the dense factor; `reconstruct_matrix(M)` would mirror
   it into both triangles.

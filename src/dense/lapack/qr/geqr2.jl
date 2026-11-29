@@ -1,23 +1,3 @@
-"""
-    geqr2!(m, n, A, tau, work)
-
-Compute unblocked QR factorization of an m-by-n matrix A using Householder reflectors.
-The matrix A is overwritten with the Q and R factors.
-
-# Arguments
-- `m`: Number of rows in matrix A
-- `n`: Number of columns in matrix A  
-- `A`: Input matrix (m × n), modified in place to contain Q and R factors
-- `tau`: Output vector of scalar factors (length min(m,n))
-- `work`: Workspace vector (length n)
-
-# Algorithm
-Uses Householder reflectors H(i) to zero out elements below the diagonal.
-For each column i, generates H(i) and applies it to remaining columns.
-
-Implemented as a KernelAbstractions kernel (single work item), runs on any KA backend
-(CPU, CUDA, ROCm, oneAPI, Metal) without CPU copies.
-"""
 # Kernel: single work item runs full sequential QR (larfg + larf inlined)
 # unsafe_indices=true: no @index(Global) needed for single work-item
 @kernel unsafe_indices=true function geqr2_kernel!(A, tau, work, m::Int, n::Int)
@@ -38,19 +18,18 @@ Implemented as a KernelAbstractions kernel (single work item), runs on any KA ba
         alpha = @inbounds A[i, i]
         alphar = real(alpha)
         alphai = imag(alpha)
-        xnorm_sq = zero(real(T))
+        xnorm_sq = zero(_hh_acc(real(T)))   # Float32 for Float16 (B37)
         for p in 1:len-1
             vp = @inbounds A[i+p, i]
-            xnorm_sq += real(vp)^2 + imag(vp)^2
+            xnorm_sq += _hh_acc(real(T))(real(vp))^2 + _hh_acc(real(T))(imag(vp))^2
         end
-        xnorm = sqrt(xnorm_sq)
 
-        if xnorm == zero(real(T)) && alphai == zero(real(T))
+        if iszero(xnorm_sq) && alphai == zero(real(T))
             @inbounds tau[i] = zero0
             continue
         end
 
-        beta = -copysign(sqrt(alphar^2 + alphai^2 + xnorm_sq), alphar)
+        beta = _hh_beta(alphar, alphai, xnorm_sq)
         tau_val = if T <: Complex
             # Avoid global `im` - oneAPI SPIR-V rejects addrspacecast of @_j_const_1.
             # Use Base.Complex(re, im) to avoid T(...) which KA may treat as calling a value.
@@ -58,13 +37,13 @@ Implemented as a KernelAbstractions kernel (single work item), runs on any KA ba
             im_part = -alphai / beta
             Complex(re, im_part)
         else
-            (beta - alphar) / beta
+            _hh_tau(beta, alphar)
         end
         # Avoid complex division - it can emit @_j_const_1. Use explicit 1/z = conj(z)/abs2(z)
         denom = alpha - beta
         dr, di = real(denom), imag(denom)
         abs2_d = dr * dr + di * di
-        scale = T <: Complex ? Complex(dr / abs2_d, -di / abs2_d) : one / denom
+        scale = T <: Complex ? Complex(dr / abs2_d, -di / abs2_d) : _hh_rcp(alpha, beta)
 
         for p in 1:len-1
             @inbounds A[i+p, i] *= scale
@@ -104,6 +83,28 @@ Implemented as a KernelAbstractions kernel (single work item), runs on any KA ba
     end
 end
 
+"""
+    geqr2!(m, n, A, tau, work)
+
+Compute unblocked QR factorization of an m-by-n matrix A using Householder reflectors.
+The matrix A is overwritten with the Q and R factors.
+
+# Arguments
+- `m`: Number of rows in matrix A
+- `n`: Number of columns in matrix A  
+- `A`: Input matrix (m × n), modified in place to contain Q and R factors
+- `tau`: Output vector of scalar factors (length min(m,n))
+- `work`: Workspace vector (length n)
+
+Returns `nothing`. Negative `m` or `n` throws `ArgumentError`.
+
+# Algorithm
+Uses Householder reflectors H(i) to zero out elements below the diagonal.
+For each column i, generates H(i) and applies it to remaining columns.
+
+Implemented as a KernelAbstractions kernel (single work item), runs on any KA backend
+(CPU, CUDA, ROCm, oneAPI, Metal) without CPU copies.
+"""
 function geqr2!(m::Integer, n::Integer, A::AbstractMatrix{T}, tau::AbstractVector{T}, work::AbstractVector{T}) where {T}
     if m < 0
         throw(ArgumentError("illegal value of m: $m"))
@@ -121,17 +122,17 @@ function geqr2!(m::Integer, n::Integer, A::AbstractMatrix{T}, tau::AbstractVecto
 end
 
 """
-    geqr2!(A) -> (A, tau)
+    geqr2!(A, tau)
     
 Helper function for unblocked QR factorization using Householder reflectors.
+Allocates the workspace and calls `geqr2!(m, n, A, tau, work)`.
 
 # Arguments  
-- `A`: Input matrix (m × n), modified in place
-- `tau`: Output vector of scalar factors (length min(m,n))
+- `A`: Input matrix (m × n), modified in place to contain Q and R factors
+- `tau`: Output vector of scalar factors (length min(m,n)), filled in place
 
 # Returns
-- Modified `A` containing Q and R factors
-- `tau`: Vector of scalar factors (length min(m,n))
+- `nothing`. The results are in `A` and `tau`.
 
 # Examples
 ```jldoctest

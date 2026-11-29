@@ -10,7 +10,9 @@ using LinearAlgebra: norm, tril!, triu!, Transpose, Adjoint
 
 import ..NextLA: recgemm!, recsyrk!, potrf_recursive!, lu_recursive!, unified_rectrxm!
 
-using ..NextLA: _gemm_dispatch!, _syrk_dispatch!, _rec_split, unified_rec, LU_BLOCK_SIZE, POTRF_BLOCK_SIZE, RECSYRK_PARALLEL_THRESHOLD, BFloat16
+using ..NextLA: _gemm_dispatch!, _syrk_dispatch!, _rec_split, _with_info_offset, unified_rec, LU_BLOCK_SIZE, POTRF_BLOCK_SIZE, RECSYRK_PARALLEL_THRESHOLD, BFloat16,
+    _scratch, _widened, _with_workspace
+using ..NextLA.KernelAbstractions: get_backend, allocate
 
 abstract type AbstractMixedPrec{T} <: AbstractMatrix{T} end
 

@@ -68,6 +68,17 @@ function unified_rectrxm!(
     return unified_rectrxm!(side, uplo, trans, 'N', alpha, func, A, B)
 end
 
+# The flags in upper case, checked: BLAS reads flag letters regardless of case (Reference BLAS LSAME).
+function _trxm_flags(side::Char, uplo::Char, trans::Char, diag::Char, func::Char)
+    side, uplo, trans, diag, func = uppercase(side), uppercase(uplo), uppercase(trans), uppercase(diag), uppercase(func)
+    side in ('L', 'R') || throw(ArgumentError("side must be 'L' or 'R', got '$side'"))
+    uplo in ('L', 'U') || throw(ArgumentError("uplo must be 'L' or 'U', got '$uplo'"))
+    trans in ('N', 'T', 'C') || throw(ArgumentError("trans must be 'N', 'T' or 'C', got '$trans'"))
+    diag in ('N', 'U') || throw(ArgumentError("diag must be 'N' or 'U', got '$diag'"))
+    func in ('S', 'M') || throw(ArgumentError("func must be 'S' or 'M', got '$func'"))
+    return side, uplo, trans, diag, func
+end
+
 """
     unified_rectrxm!(side, uplo, trans, diag, alpha, func, A, B)
 
@@ -89,12 +100,14 @@ function unified_rectrxm!(
         A::AbstractMatrix,
         B::AbstractMatrix
     )
-    if diag != 'N' && diag != 'U'
-        throw(ArgumentError("diag must be 'N' or 'U', got '$diag'"))
-    end
+    side, uplo, trans, diag, func = _trxm_flags(side, uplo, trans, diag, func)
     unitdiag = diag == 'U'
-    threshold = 16  # Default threshold for TRMM operations
+    threshold = _rec_mult_leafmax(A, B)  # Default threshold for TRMM operations
     n = size(A, 1)
+    size(A, 2) == n || throw(DimensionMismatch("A must be square, got $(size(A, 1))×$(size(A, 2))"))
+    size(B, side == 'L' ? 1 : 2) == n ||
+        throw(DimensionMismatch("B must have $n $(side == 'L' ? "rows" : "columns") for this A, got $(size(B, 1))×$(size(B, 2))"))
+    isempty(B) && return B
 
     # Handle transpose operations by adjusting matrix view and uplo flag
     if trans == 'T' || trans == 'C'
@@ -105,43 +118,20 @@ function unified_rectrxm!(
     # TRSM operations require different handling and larger threshold
     if func == 'S'
         threshold = 256  # Larger threshold for solve operations
-        B .= alpha .* B  # Apply scaling before solve
+        isone(alpha) || (B .= alpha .* B)  # Apply scaling before solve (a full pass over B, skipped for alpha == 1)
     end
     
-    # Call recursive kernel
-    unified_rec(func, side, uplo, A, n, B, threshold; unitdiag=unitdiag)
+    # Call recursive kernel; its Float16 leaves widen into reused buffers (_with_workspace)
+    _with_workspace(() -> unified_rec(func, side, uplo, A, n, B, threshold; unitdiag=unitdiag))
     
     # TRMM operations apply scaling after multiplication
-    if func == 'M'
+    if func == 'M' && !isone(alpha)
         B .= alpha .* B
     end
     
     return B
 end
 
-"""
-    unified_rec(func, side, uplo, A, n, B, threshold; unitdiag=false)
-
-Recursive kernel for unified triangular matrix operations.
-
-This function implements the divide-and-conquer recursive algorithm that partitions
-matrices into 2x2 block structure and applies the appropriate sequence of operations.
-
-# Arguments
-- `func::Char`: Operation type ('S' for solve, 'M' for multiply)
-- `side::Char`: Operation side ('L' for left, 'R' for right)  
-- `uplo::Char`: Triangular part ('U' for upper, 'L' for lower)
-- `A::AbstractMatrix{T}`: Triangular coefficient matrix
-- `n::Int`: Matrix dimension to process
-- `B::AbstractMatrix{T}`: Target matrix (modified in-place)
-- `threshold::Int`: Recursion base case threshold (default: 256)
-
-# Algorithm
-The recursion follows different orderings based on the operation type:
-1. For forward substitution: A11 → GEMM → A22
-2. For backward substitution: A22 → GEMM → A11
-This ensures numerical stability and correctness of the triangular solve.
-"""
 # The base case, with the kernels called at the element type they are given.
 function _trxm_base!(func::Char, side::Char, uplo::Char, A::AbstractMatrix,
                      B::AbstractMatrix, unitdiag::Bool)
@@ -210,15 +200,85 @@ function _trxm_base!(func::Char, side::Char, uplo::Char, A::AbstractMatrix{Float
     return B
 end
 
+# Working memory reused within one call. The mixed-precision TRSM and Cholesky allocate the same
+# temporaries (widened leaves, the partial product of an off-diagonal update, the widened block
+# of an off-diagonal solve) at every level of the recursion. Inside _with_workspace, _scratch hands
+# back one buffer per (call site, type, size, backend) instead; the buffers belong to the calling
+# task and are dropped when the outermost call returns, so memory is not held between calls and
+# concurrent tasks never share one. Outside it, _scratch is a plain allocation. A call site may use
+# its buffer again only after its previous contents are no longer needed.
+function _with_workspace(f)
+    tls = task_local_storage()
+    haskey(tls, :nextla_workspace) && return f()
+    ws = Dict{Any,Any}()
+    try
+        return task_local_storage(f, :nextla_workspace, ws)
+    finally
+        foreach(_release!, values(ws))     # back to the backend's memory pool now, not at the next GC
+    end
+end
+
+# Frees a workspace buffer early where the backend can (the CUDA extension: CUDA.unsafe_free!, which is
+# stream-ordered, so kernels already queued on the buffer finish first). Elsewhere the GC frees it.
+_release!(x) = nothing
+
+function _scratch(like::AbstractArray, ::Type{T}, dims::Dims, site::Symbol) where {T}
+    ws = get(task_local_storage(), :nextla_workspace, nothing)
+    ws === nothing && return similar(like, T, dims)
+    key = (site, T, dims, typeof(KernelAbstractions.get_backend(like)))
+    return get!(() -> similar(like, T, dims), ws, key)
+end
+
+# A copy of X converted to T, in the call site's reused buffer.
+_widened(X::AbstractMatrix, ::Type{T}, site::Symbol) where {T} = (W = _scratch(X, T, size(X), site); W .= X; W)
+
+# The leaf solve and the update step of the solve recursion. These portable methods run on every
+# backend; the CUDA extension adds cuBLAS methods (ext/cuda/rectrxm.jl), as the code of the
+# mixed-precision paper does (vicki-development: dispatch_trsm! at the leaf, GEMM_SUB! through
+# gemmEx!).
+_rec_solve_leaf!(side, uplo, A, B, unitdiag) = _trxm_base!('S', side, uplo, A, B, unitdiag)
+_rec_solve_update!(C, X, Y) = GEMM_SUB!(C, X, Y)
+# The same for the multiply recursion: the leaf multiply, the update C += X*Y (GEMM_ADD! argument
+# order), and the widest leaf the leaf method can take. The portable multiply kernels index one
+# 16-row tile; the CUDA extension's cuBLAS leaf takes any size, so it raises the leaf to 256.
+_rec_mult_leaf!(side, uplo, A, B, unitdiag) = _trxm_base!('M', side, uplo, A, B, unitdiag)
+_rec_mult_update!(X, Y, C) = GEMM_ADD!(X, Y, C)
+_rec_mult_leafmax(A, B) = 16
+
+"""
+    unified_rec(func, side, uplo, A, n, B, threshold; unitdiag=false)
+
+Recursive kernel for unified triangular matrix operations.
+
+This function implements the divide-and-conquer recursive algorithm that partitions
+matrices into 2x2 block structure and applies the appropriate sequence of operations.
+
+# Arguments
+- `func::Char`: Operation type ('S' for solve, 'M' for multiply)
+- `side::Char`: Operation side ('L' for left, 'R' for right)  
+- `uplo::Char`: Triangular part ('U' for upper, 'L' for lower)
+- `A::AbstractMatrix{T}`: Triangular coefficient matrix
+- `n::Int`: Matrix dimension to process
+- `B::AbstractMatrix{T}`: Target matrix (modified in-place)
+- `threshold::Int`: Recursion base case threshold (default: 256)
+
+# Algorithm
+The recursion follows different orderings based on the operation type:
+1. For forward substitution: A11 → GEMM → A22
+2. For backward substitution: A22 → GEMM → A11
+This ensures numerical stability and correctness of the triangular solve.
+"""
 function unified_rec(func::Char, side::Char, uplo::Char, A::AbstractMatrix{T}, n, B::AbstractMatrix{T}, threshold::Int=256; unitdiag::Bool=false) where T <: Union{AbstractFloat, Complex{<:AbstractFloat}}
     # src/dense/blas/trsm/trmm.jl's kernels index one TILE_DIM = 16 tile, so a multiply's base
     # case is valid only up to 16 rows: a larger one reads the wrong elements and
     # returns a silently wrong result (0.52 relative error at n = 64). Clamping here
-    # covers every caller, not only unified_rectrxm!, which already passes 16.
-    func == 'M' && (threshold = min(threshold, 16))
+    # covers every caller, not only unified_rectrxm!. A backend with a vendor leaf multiply raises
+    # the limit through _rec_mult_leafmax.
+    func == 'M' && (threshold = min(threshold, _rec_mult_leafmax(A, B)))
     # Base case: use optimized kernel functions for small matrices
     if n <= threshold
-        return _trxm_base!(func, side, uplo, A, B, unitdiag)
+        func == 'S' && return _rec_solve_leaf!(side, uplo, A, B, unitdiag)
+        return _rec_mult_leaf!(side, uplo, A, B, unitdiag)
     end
 
     # Determine partition size for optimal cache performance
@@ -257,15 +317,15 @@ function unified_rec(func::Char, side::Char, uplo::Char, A::AbstractMatrix{T}, n
         # Apply rank-k update between recursive calls
         if side == 'L'
             if func == 'S'
-                GEMM_SUB!(B2, A21, B1)  # B2 := B2 - A21 * B1
+                _rec_solve_update!(B2, A21, B1)  # B2 := B2 - A21 * B1
             else
-                GEMM_ADD!(A12, B2, B1)  # B1 := B1 + A12 * B2
+                _rec_mult_update!(A12, B2, B1)  # B1 := B1 + A12 * B2
             end
         else
             if func == 'S'
-                GEMM_SUB!(B2, B1, A12)  # B2 := B2 - B1 * A12
+                _rec_solve_update!(B2, B1, A12)  # B2 := B2 - B1 * A12
             else
-                GEMM_ADD!(B2, A21, B1)  # B2 := B2 + A21 * B1
+                _rec_mult_update!(B2, A21, B1)  # B2 := B2 + A21 * B1
             end
         end
         
@@ -277,15 +337,15 @@ function unified_rec(func::Char, side::Char, uplo::Char, A::AbstractMatrix{T}, n
         # Apply rank-k update between recursive calls
         if side == 'L'
             if func == 'S'
-                GEMM_SUB!(B1, A12, B2)  # B1 := B1 - A12 * B2
+                _rec_solve_update!(B1, A12, B2)  # B1 := B1 - A12 * B2
             else
-                GEMM_ADD!(A21, B1, B2)  # B2 := B2 + A21 * B1
+                _rec_mult_update!(A21, B1, B2)  # B2 := B2 + A21 * B1
             end
         else
             if func == 'S'
-                GEMM_SUB!(B1, B2, A21)  # B1 := B1 - B2 * A21
+                _rec_solve_update!(B1, B2, A21)  # B1 := B1 - B2 * A21
             else
-                GEMM_ADD!(B1, A12, B2)  # B1 := B1 + A12 * B2
+                _rec_mult_update!(B1, A12, B2)  # B1 := B1 + A12 * B2
             end
         end
         

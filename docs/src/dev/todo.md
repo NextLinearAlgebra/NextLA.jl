@@ -1,4 +1,4 @@
-# NextLA TODO
+# Roadmap
 
 What NextLA.jl already does and what is still to build, grouped like BLAS and LAPACK.
 
@@ -15,21 +15,20 @@ What NextLA.jl already does and what is still to build, grouped like BLAS and LA
 | LU (general matrices) | 3 of 8 | 3 | 2 |  | 3 |
 | QR and LQ | 4 of 10 | 4 | 1 | 1 | 4 |
 | Least squares and triangular | 1 of 4 | 1 |  |  | 3 |
-| Eigenvalues | 0 of 4 |  |  | 1 | 3 |
+| Eigenvalues | 0 of 4 |  |  |  | 4 |
 | Singular values | 0 of 3 |  |  | 3 |  |
 | Auxiliary | 2 of 3 | 2 |  |  | 1 |
 | Mixed precision (NextLA.MixedPrecision) | 4 of 6 | 4 |  | 1 | 1 |
-| Tile low-rank (NextLA.TileLowRank) | 2 of 3 | 2 |  |  | 1 |
-| **All** | **24 of 63** | 24 | 4 | 6 | 29 |
+| **All** | **22 of 60** | 22 | 4 | 5 | 29 |
 
 ## BLAS level 3 (matrix–matrix)
 
 | | Routine | In NextLA |
 |:-:|:--|:--|
-| ✅ | gemm | `gemm!`, `recgemm!`, `gemmEx!`, `gemm_batched!`, `matmul!` (tiled kernel), `precision_gemm_grouped!` (unexported) |
+| ✅ | gemm | `gemm!`, `recgemm!`, `gemmEx!`, `gemm_batched!`, `GEMM_ADD!`/`GEMM_SUB!` (tiled kernel), `precision_gemm_grouped!` (unexported) |
 | ✅ | trsm | `trsm!`, `unified_rectrxm!`, `trsm_batched!` |
 | ✅ | trmm | `trmm!`, `unified_rectrxm!` |
-| ✅ | syrk | `syrk!`, `recsyrk!`, `SYRK_KERNEL!`, `syrk_batched!` |
+| ✅ | syrk | `syrk!`, `recsyrk!`, `SYRK_KERNEL!`, `syrk_batched!` (unexported) |
 | ⬜ | herk | — |
 | ⬜ | symm / hemm | — |
 | ⬜ | syr2k / her2k | — |
@@ -68,7 +67,7 @@ What NextLA.jl already does and what is still to build, grouped like BLAS and LA
 
 | | Routine | In NextLA |
 |:-:|:--|:--|
-| 🟡 | getrf, partial pivoting | `getrf2!`, `lu!(::NextLAMatrix)`, `lu_base!` (n ≤ 32), `tile_lu_factor!` (GPU, pivots within a tile) |
+| 🟡 | getrf, partial pivoting | `getrf2!`, `lu!(::NextLAMatrix)`, `lu_base!` (n ≤ 32 on a GPU), `tile_lu_factor!` (GPU, pivots within a tile) |
 | ✅ | getrf, no pivoting | `lu_recursive!`, `lu_recursive_nopiv!` |
 | ✅ | getc2 (complete pivoting) | `getc2!` |
 | ✅ | laswp (row swaps) | `laswp` |
@@ -84,13 +83,13 @@ What NextLA.jl already does and what is still to build, grouped like BLAS and LA
 | ✅ | geqrt (QR of a tile, compact WY) | `geqrt!`, `geqr2!` (unexported) |
 | ✅ | larfg / larf / larft / larfb | `larfg!`, `larf!`, `larft!`, `larfb!` (unexported) |
 | ✅ | unmqr / ormqr (apply Q) | `unmqr!` (unexported) |
-| ✅ | tsqrt / tsmqr, ttqrt / ttmqr (tile QR) | `tsqrt!`, `tsmqr!`, `ttqrt!`, `ttmqr!`, `parfb!`, `pamm!`, `pemv!` (unexported) |
+| ✅ | tsqrt / tsmqr, ttqrt / ttmqr (tile QR) | `tsqrt!`, `tsmqr!`, `ttqrt!`, `ttmqr!`, `pamm!` (unexported), `parfb!`, `pemv!` |
 | ⬜ | tiled QR driver over a whole matrix | — |
 | 🟡 | geqrf (blocked QR with τ) | `geqrt!` per tile |
 | ⬜ | orgqr / ungqr (form Q explicitly) | — |
 | ⬜ | gelqt, tslqt, ttlqt (LQ) | — |
 | ⬜ | geqp3 (QR with column pivoting) | — |
-| 🔄 | CAQR / TSQR, 2.5D QR, CholeskyQR3 | — |
+| 🔄 | CAQR / TSQR, 2.5D QR, CholeskyQR3 | on branches `fda/caqr`, `fda/scqr3-schur` |
 
 ## Least squares and triangular
 
@@ -107,16 +106,16 @@ What NextLA.jl already does and what is still to build, grouped like BLAS and LA
 |:-:|:--|:--|
 | ⬜ | sytrd / hetrd (tridiagonal reduction) | — |
 | ⬜ | steqr / stedc, syev / heev / syevd | — |
-| 🔄 | gehrd, hseqr, geev (nonsymmetric) | — |
+| ⬜ | gehrd, hseqr, geev (nonsymmetric) | — |
 | ⬜ | sytrf / hetrf (symmetric indefinite) | — |
 
 ## Singular values
 
 | | Routine | In NextLA |
 |:-:|:--|:--|
-| 🔄 | gebrd / gbbrd (bidiagonal reduction) | — |
-| 🔄 | bdsqr / bdsdc (bidiagonal SVD) | — |
-| 🔄 | gesvd / gesdd (driver) | — |
+| 🔄 | gebrd / gbbrd (bidiagonal reduction) | on branches `er/gbbrd`, `gbbrd`, `svd_ka` |
+| 🔄 | bdsqr / bdsdc (bidiagonal SVD) | bdsdc on branch `daka/sbdsdc` |
+| 🔄 | gesvd / gesdd (driver) | gesvd on branch `svd_ka` |
 
 ## Auxiliary
 
@@ -134,13 +133,5 @@ What NextLA.jl already does and what is still to build, grouped like BLAS and LA
 | ✅ | precision choice and quantization | `adaptive_precisions`, `quantize`, `dequantize`, `reconstruct_matrix` |
 | ✅ | GEMM, TRSM/TRMM, SYRK | `recgemm!`, `unified_rectrxm!`, `recsyrk!` (mixed methods) |
 | ✅ | Cholesky, LU | `potrf_recursive!`, `lu_recursive!` (mixed methods) |
-| 🔄 | mixed-precision solve / iterative refinement | — |
+| 🔄 | mixed-precision solve / iterative refinement | on branch `el/mpir` |
 | ⬜ | mixed-precision QR | — |
-
-## Tile low-rank (NextLA.TileLowRank)
-
-| | Routine | In NextLA |
-|:-:|:--|:--|
-| ✅ | TLR matrices and compression | `TLRMatrix`, `CompressedFTLRMatrix`, `uncompress!` |
-| ✅ | TLR matrix multiply | `NextLA.gemm!` and `NextLA.gemm` with TLR operands |
-| ⬜ | TLR factorizations (Cholesky, LU) | — |

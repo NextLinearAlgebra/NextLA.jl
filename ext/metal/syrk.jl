@@ -48,6 +48,7 @@ function NextLA.syrk_batched!(uplo::Char,
                               A::Metal.MtlArray{<:Any, 3},
                               beta,
                               C::Metal.MtlArray{<:Any, 3})
+    size(C, 3) == 0 && return C   # an empty batch: nothing to read (B51)
     NextLA._syrk_dims(uplo, trans, @view(A[:, :, 1]), @view(C[:, :, 1]))
     @warn "syrk_batched! falling back to batched gemm!" backend = "Metal" layout = :strided
     return NextLA.gemm_batched!(trans, trans == 'N' ? 'T' : 'N', alpha, A, A, beta, C)

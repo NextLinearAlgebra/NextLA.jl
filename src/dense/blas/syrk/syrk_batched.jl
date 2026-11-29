@@ -9,7 +9,7 @@ Two storage forms are supported:
 
 Each batch entry applies
 
-`C[i] := alpha * op(A[i]) * op(A[i])' + beta * C[i]`
+`C[i] := alpha * op(A[i]) * transpose(op(A[i])) + beta * C[i]`
 
 where `op(A)` is determined by `trans`.
 
@@ -19,7 +19,9 @@ exported surface.
 ## Notes
 - If a backend does not provide a native batched SYRK kernel, `syrk_batched!`
   falls back to a loop of single-matrix [`syrk!`](@ref) calls. Metal is the one
-  exception: its strided path routes to [`gemm_batched!`](@ref) instead.
+  exception: both its strided and its vector paths go through
+  [`gemm_batched!`](@ref) instead. On Metal that takes only the 3-D form, so
+  the vector form throws `ArgumentError`.
 - When any fallback is used, `syrk_batched!` emits `@warn` naming the layout.
 
 # Examples

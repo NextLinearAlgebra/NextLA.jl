@@ -23,6 +23,7 @@ const ROOT_PAGES = [
     "CITATION.md" => "citing.md",
     "CONTRIBUTING.md" => "dev/contributing.md",
     "test/README.md" => "dev/testing.md",
+    "benchmark/README.md" => "dev/benchmarks.md",
 ]
 const GITHUB_BLOB = "https://github.com/NextLinearAlgebra/NextLA.jl/blob/main/"
 github_note(block) = "!!! note\n" *
@@ -54,14 +55,28 @@ end
 # sense there (the badges, the docs link, how to build the docs and run the tests).
 const README_ONLY_SECTIONS = ["Documentation", "Running the tests"]
 function home_page(text)
-    text = replace(text, r"^\[!\[.*\n"m => "")
+    text = replace(text, r"^\[!\[[^\]]*\]\(https?://.*\n"m => "")   # the badges (web images), not local pictures
     text = replace(text, r"\n{3,}" => "\n\n")
     text = replace(text, r"^See the \[documentation\]\(https://nextlinearalgebra\.github\.io/[^)]*\).*\n"m =>
-        "Continue with [Getting started](@ref), or go to the [API reference](@ref \"Matrix multiply (GEMM)\").\n")
+        "## Where to go next\n\n" *
+        "Continue with [Getting started](@ref) for examples, read the [Manual](@ref \"Dense matrices\") " *
+        "to learn how backends and mixed precision work, or look up a routine's " *
+        "arguments and examples in the [API reference](@ref \"Dense core\").\n")
     for section in README_ONLY_SECTIONS
         text = replace(text, Regex("^## \\Q$section\\E\\n(?:(?!## ).*\\n)*", "m") => "")
     end
-    return rstrip(text) * "\n"
+    return rstrip(readme_doctests(text)) * "\n"
+end
+# README examples end in a line marked "# output: true". On the Home page those blocks become
+# doctests, so every full docs build runs them. GPU examples (using CUDA) stay plain code: the
+# build machines have no GPU.
+function readme_doctests(text)
+    return replace(text, r"```julia\n(?:(?!```)[\s\S])*?# output: true\n```" => function (block)
+        occursin("using CUDA", block) && return block
+        lines = split(chopsuffix(chopprefix(block, "```julia\n"), "\n```"), "\n")
+        lines[end] = rstrip(replace(lines[end], r"\s*# output: true$" => ""))
+        return "```jldoctest\n" * join(lines, "\n") * "\n\n# output\n\ntrue\n```"
+    end)
 end
 for (from, to) in ROOT_PAGES
     text = read(joinpath(@__DIR__, "..", from), String)
@@ -78,6 +93,9 @@ for (from, to) in ROOT_PAGES
         "](CONTRIBUTING.md)" => "](" * up * "dev/contributing.md)",
         "](test/README.md)" => "](" * up * "dev/testing.md)",
         "](" * GITHUB_BLOB * "test/README.md)" => "](" * up * "dev/testing.md)",
+        "](benchmark/README.md)" => "](" * up * "dev/benchmarks.md)",
+        "](" * GITHUB_BLOB * "benchmark/README.md)" => "](" * up * "dev/benchmarks.md)",
+        "](../docs/src/" => "](" * up,          # links from benchmark/README.md to the docs pages
         "](CITATION.cff)" => "](" * GITHUB_BLOB * "CITATION.cff)",
         "](LICENSE)" => "](" * GITHUB_BLOB * "LICENSE)",
     )
@@ -86,6 +104,19 @@ for (from, to) in ROOT_PAGES
     meta = (to == "index.md" ? "CurrentModule = NextLA\n" : "") * "EditURL = \"$edit\"\n"
     write(dest, "```@meta\n" * meta * "```\n\n" * text)
 end
+
+# Local testing only: NEXTLA_ASSISTANT_URL adds the "Ask NextLA" chat panel
+# (assets/assistant.js), which talks to a separate assistant server at that address. Without
+# it (CI, normal builds) the panel is not loaded and assistant-config.js is removed.
+const ASSISTANT_URL = get(ENV, "NEXTLA_ASSISTANT_URL", "")
+const ASSISTANT_CONFIG = joinpath(@__DIR__, "src", "assets", "assistant-config.js")
+if isempty(ASSISTANT_URL)
+    rm(ASSISTANT_CONFIG; force=true)
+else
+    write(ASSISTANT_CONFIG, "window.NEXTLA_ASSISTANT_URL = $(repr(ASSISTANT_URL));\n")
+end
+const ASSISTANT_ASSETS = isempty(ASSISTANT_URL) ? String[] :
+    ["assets/assistant.css", "assets/assistant-config.js", "assets/assistant.js"]
 
 # Local switches (CI sets neither): NEXTLA_DOCS_BUILDDIR builds into another folder, so a
 # served docs/build stays complete until the new build is copied over it; NEXTLA_DOCS_DOCTEST=false
@@ -102,7 +133,8 @@ makedocs(;
         canonical="https://nextlinearalgebra.github.io/NextLA.jl",
         repolink="https://github.com/NextLinearAlgebra/NextLA.jl",
         edit_link="main",
-        assets=["assets/bibtex.css"],
+        # sidebar.{css,js}: a top-bar button that hides and shows the sidebar on wide screens.
+        assets=vcat(["assets/bibtex.css", "assets/sidebar.css", "assets/sidebar.js"], ASSISTANT_ASSETS),
         size_threshold=300 * 1024,
         size_threshold_warn=200 * 1024,
     ),
@@ -112,12 +144,12 @@ makedocs(;
         "Home" => "index.md",
         "Getting started" => "getting_started.md",
         "Manual" => [
-            "Backends and GPUs" => "manual/backends.md",
+            "Dense matrices" => "manual/dense.md",
             "Mixed precision" => "manual/mixed_precision.md",
-            "Tile low-rank" => "manual/tile_low_rank.md",
+            "Backends and GPUs" => "manual/backends.md",
             "Benchmarks" => "manual/benchmarks.md",
         ],
-        # Mirrors src/: dense/{core,blas,lapack}, mxp/{core,blas,lapack}, tlr/{core,blas}.
+        # Mirrors src/: dense/{core,blas,lapack}, mxp/{core,blas,lapack}.
         "API reference" => [
             "Dense" => [
                 "Core" => "api/dense/core.md",
@@ -139,15 +171,12 @@ makedocs(;
                 "BLAS" => "api/mxp/blas.md",
                 "LAPACK" => "api/mxp/lapack.md",
             ],
-            "Tile low-rank" => [
-                "Core" => "api/tlr/core.md",
-                "BLAS" => "api/tlr/blas.md",
-            ],
         ],
         "Developer documentation" => [
             "Contributing" => "dev/contributing.md",
             "Running the tests" => "dev/testing.md",
-            "NextLA TODO" => "dev/todo.md",
+            "Running the benchmarks" => "dev/benchmarks.md",
+            "Roadmap" => "dev/todo.md",
         ],
         "Citing NextLA" => "citing.md",
     ],

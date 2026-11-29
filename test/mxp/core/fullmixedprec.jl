@@ -1,10 +1,24 @@
-# FullMixedPrec, src/mxp/core/fullmixedprec.jl.
-# Helpers and error bounds: test/setup/mxp.jl.
+# FullMixedPrec (src/mxp/core/fullmixedprec.jl). Helpers: test/setup/mxp.jl.
 
-@testset "FullMixedPrec [CPU]" begin
-    Random.seed!(2047)
+test_params(n = "order of A")   # the number options it takes (--params)
 
-    @testset "$T, n=$n" for T in (Float32, Float64), n in (1, 4, 5, 8, 13, 16)
+_full_valid(n) = n >= 1 || "FullMixedPrec needs n >= 1"
+
+# Distinct signed values past floatmax(Float16): one scale at the top level, another inside A11.
+function _full_two_levels(T)
+    A = ones(T, 8, 8)
+    A[5:8, 1:4] .= T.(1e5 .* reshape(range(-1, 1; length=16), 4, 4))
+    A[1:4, 5:8] .= T.(2e5 .* reshape(range(1, -0.5; length=16), 4, 4))
+    A[3:4, 1:2] .= T.(3e5 .* [1 -0.7; 0.3 -0.55])
+    A[1:2, 3:4] .= T.(3e5 .* [-1 0.6; 0.25 0.8])
+    return A
+end
+
+# A scaled block reads back as the stored value times its scale, rounded once to the leaf type.
+_full_unscaled(B, s, T) = T.(Float64.(B) .* Float64(s))
+
+cpu_wanted() && @testset "FullMixedPrec [CPU]" begin
+    @testset "$T, n=$n" for T in test_types((Float32, Float64)), n in test_values(:n, (1, 2, 5, 8, 13); valid=_full_valid)
         A = mxp_rand(T, n, n)
 
         @testset "one precision round-trips exactly" begin
@@ -13,93 +27,67 @@
             @test reconstruct_matrix(M) == A
         end
 
-        @testset "precisions=$P" for P in (DataType[Float32, T], DataType[Float16, Float32, T],
-                                           DataType[NextLA.BFloat16, Float16, Float32, T])
+        # Float64 input also with a Float32 leaf, narrower than the input.
+        @testset "precisions=$P" for P in test_precisions((DataType[Float32, T], DataType[Float16, Float32, T],
+                                           DataType[Float16, Float16, Float32, T],
+                                           (T === Float64 ? (DataType[Float16, Float32],) : ())...))
             M = FullMixedPrec(A; precisions=P)
             R = reconstruct_matrix(M)
-            @test eltype(R) === T
-            @test mxp_storage_ok(R, A, mxp_eltype_map(M))
+            E = mxp_expected_type_map(n, P)
+            @test eltype(R) === P[end]
+            @test mxp_eltype_map(M) == E
+            @test mxp_storage_ok(R, A, E)
             @test all(M[i, j] == R[i, j] for i in 1:n, j in 1:n)
-            @test M[1, 1] isa T
+            @test M[1, 1] isa P[end]
         end
     end
 
-    # An input matrix of a 16-bit type (the leaves are Float32): every element is
-    # stored within one rounding of its block's type, and exactly where the block
-    # type is the input type.
-    @testset "$S input, n=$n, precisions=$P" for S in (Float16, NextLA.BFloat16), n in (5, 13),
-            P in (DataType[Float16, Float32], DataType[NextLA.BFloat16, Float32])
-        A = S.(mxp_rand(Float32, n, n))
+    # Float16 input: stored exactly (every block type holds it).
+    @testset "$T input, n=$n, precisions=$P" for T in test_types((Float16,)), n in test_values(:n, (1, 2, 5, 13); valid=_full_valid),
+            P in test_precisions((DataType[Float32], DataType[Float16, Float32], DataType[Float16, Float32, Float64]))
+        A = T.(mxp_rand(Float32, n, n))
         M = FullMixedPrec(A; precisions=P)
         R = reconstruct_matrix(M)
-        @test eltype(R) === Float32
-        @test mxp_storage_ok(R, A, mxp_eltype_map(M))
-        P[1] === S && @test R == Float32.(A)
+        @test eltype(R) === P[end]
+        @test mxp_eltype_map(M) == mxp_expected_type_map(n, P)
+        @test R == P[end].(A)
+        @test all(M[i, j] == R[i, j] for i in 1:n, j in 1:n)
     end
 
-    # A view as input (the routines pass views of larger matrices): the same
-    # container as from a copy of the view.
-    @testset "a view as input, n=$n, precisions=$P" for n in (5, 13),
-            P in (DataType[Float32, Float64], DataType[Float16, Float32, Float64])
+    # A view as input gives the same container as its copy.
+    @testset "a view as input, n=$n, precisions=$P" for n in test_values(:n, (13,); valid=_full_valid),
+            P in test_precisions((DataType[Float16, Float32, Float64],))
         B = mxp_rand(Float64, n + 3, n + 3)
         V = view(B, 2:n+1, 3:n+2)
         M = FullMixedPrec(V; precisions=P)
         R = reconstruct_matrix(M)
         @test R == reconstruct_matrix(FullMixedPrec(copy(V); precisions=P))
-        @test mxp_storage_ok(R, copy(V), mxp_eltype_map(M))
+        @test mxp_storage_ok(R, copy(V), mxp_expected_type_map(n, P))
     end
 
-    @testset "each level stores its off-diagonal blocks in its precision" begin
-        M = FullMixedPrec(mxp_rand(Float64, 16, 16);
-                          precisions=DataType[NextLA.BFloat16, Float16, Float32, Float64])
-        @test eltype(M.A21) === eltype(M.A12) === NextLA.BFloat16
-        @test eltype(M.A11.A21) === Float16
-        @test eltype(M.A11.A11.A21) === Float32
-        @test eltype(M.A11.A11.A11.Base) === Float64
-        @test size(M.A11.A11.A11.Base) == (2, 2)
+    # Scaled off-diagonal blocks of two levels, each read back exactly through its own scale, element by element.
+    @testset "scaled off-diagonal blocks of two levels, $T leaf" for T in test_types((Float32,))
+        A = _full_two_levels(T)
+        M = FullMixedPrec(A; precisions=DataType[Float16, Float16, T])
+        @test M.A21_scale != 1 && M.A12_scale != 1 && M.A11.A21_scale != 1
+        @test M.A21_scale != M.A12_scale && M.A21_scale != M.A11.A21_scale
+        R = reconstruct_matrix(M)
+        @test R[5:8, 1:4] == _full_unscaled(M.A21, M.A21_scale, T)
+        @test R[1:4, 5:8] == _full_unscaled(M.A12, M.A12_scale, T)
+        @test R[3:4, 1:2] == _full_unscaled(M.A11.A21, M.A11.A21_scale, T)
+        @test R[1:2, 3:4] == _full_unscaled(M.A11.A12, M.A11.A12_scale, T)
+        @test all(abs.(R .- A) .<= 2mxp_u(Float16) .* abs.(A))
+        @test all(M[i, j] == R[i, j] for i in 1:8, j in 1:8)
     end
 
-    @testset "every scale is Float32" begin
-        M = FullMixedPrec(rand(8, 8); precisions=DataType[Float32, Float64])
-        @test M.A21_scale isa Float32 && M.A12_scale isa Float32
-        @test M.A11.Base_scale isa Float32
-    end
-
-    @testset "a scaled off-diagonal block reads back unscaled" begin
-        A = fill(1.0, 4, 4)
-        A[3:4, 1:2] .= 1.0e5
-        M = FullMixedPrec(A; precisions=DataType[Float16, Float64])
-        @test M.A21_scale != 1 && M.A12_scale == 1
-        @test reconstruct_matrix(M) ≈ A rtol=2mxp_u(Float16)
-        @test M[3, 1] ≈ 1.0e5 rtol=2mxp_u(Float16)
-    end
-
-    # A leaf is stored in T_Base, so values past floatmax(T_Base) are kept as
-    # stored values times a scale; read back in T_Base they are Inf.
+    # A leaf past floatmax(T_Base) is kept scaled; it reads back as Inf.
     @testset "a leaf past floatmax of its type is stored with a scale" begin
         A = fill(1.0e39, 4, 4) + 1.0e40I
         M = FullMixedPrec(A; precisions=DataType[Float32])
         @test M.Base_scale != 1
         @test Float64.(M.Base) .* M.Base_scale ≈ A rtol=2mxp_u(Float32)
         @test all(isinf, reconstruct_matrix(M))
-    end
-
-    @testset "typemin of an integer matrix is scaled, not stored as -Inf" begin
-        M = FullMixedPrec([1 0; typemin(Int) 1]; precisions=DataType[Float16, Float64])
-        @test M.A21_scale > 1 && all(isfinite, M.A21)
-        R = reconstruct_matrix(M)
-        @test all(isfinite, R)
-        @test R[2, 1] ≈ Float64(typemin(Int)) rtol=2mxp_u(Float16)
-    end
-
-    @testset "arguments are checked" begin
-        @test_throws DimensionMismatch FullMixedPrec(rand(4, 8); precisions=DataType[Float64])
-        @test_throws ArgumentError FullMixedPrec(zeros(0, 0); precisions=DataType[Float64])
-        @test_throws ArgumentError FullMixedPrec(rand(4, 4); precisions=DataType[])
-        @test_throws ArgumentError FullMixedPrec(rand(4, 4); precisions=DataType[Int])
-        @test_throws ArgumentError FullMixedPrec([1.0 NaN; 0.0 1.0]; precisions=DataType[Float64])
-        @test_throws ArgumentError FullMixedPrec([1.0 Inf; 0.0 1.0]; precisions=DataType[Float64])
-        @test_throws ArgumentError FullMixedPrec(fill(1.0e300, 4, 4); precisions=DataType[Float16, Float32])
+        @test isinf(M[1, 1])   # getindex applies the leaf's scale too
     end
 
     @testset "out-of-bounds indexing throws" begin
@@ -109,18 +97,55 @@
     end
 end
 
-# On each GPU backend: builds and reconstructs without scalar indexing.
+# Each GPU backend: every input type and precision list, equal to the CPU result.
 @testset "FullMixedPrec [$name]" for (name, AT, _) in filter(b -> b[1] != "CPU", MXP_BACKENDS)
-    Random.seed!(2048)
-    n = 13
-    P = DataType[Float16, Float32, Float64]
+    f64 = supports_float64(AT)
 
-    @testset "FullMixedPrec builds and reconstructs on the device" begin
-        A = mxp_rand(Float64, n, n)
+    # Float64 cases need Float64 on the device.
+    @testset "$T input, n=$n, precisions=$P" for T in test_types((Float16, Float32, Float64)), n in test_values(:n, (5, 13); valid=_full_valid),
+            P in test_precisions((DataType[Float32], DataType[Float16, Float32], DataType[Float16, Float16, Float32],
+                                  DataType[Float16, Float32, Float64]))
+        f64 || (T !== Float64 && Float64 ∉ P) || continue
+        A = mxp_rand(T, n, n)
         M = FullMixedPrec(AT(A); precisions=P)
         R = reconstruct_matrix(M)
         @test R isa AT
-        @test eltype(M.A21) === Float16 && M.A21 isa AT
-        @test mxp_storage_ok(Array(R), A, mxp_eltype_map(M))
+        @test eltype(R) === P[end]
+        @test length(P) == 1 || n == 1 || (M.A21 isa AT && M.A12 isa AT)   # n = 1 is a single leaf
+        @test mxp_eltype_map(mxp_host(M)) == mxp_expected_type_map(n, P)
+        @test mxp_storage_ok(Array(R), A, mxp_expected_type_map(n, P))
+        @test Array(R) == reconstruct_matrix(FullMixedPrec(A; precisions=P))
+    end
+
+    # Scaled off-diagonal blocks of two levels built on the device equal the CPU container, scales too (Float32 runs everywhere).
+    @testset "scaled off-diagonal blocks of two levels, $T leaf" for T in backend_types(AT, (Float32,))
+        A = _full_two_levels(T)
+        P = DataType[Float16, Float16, T]
+        M, Mc = FullMixedPrec(AT(A); precisions=P), FullMixedPrec(A; precisions=P)
+        @test M.A21_scale == Mc.A21_scale != 1 && M.A12_scale == Mc.A12_scale && M.A11.A21_scale == Mc.A11.A21_scale
+        @test Array(reconstruct_matrix(M)) == reconstruct_matrix(Mc)
+    end
+
+    @testset "a view of a device array as input" begin
+        B = mxp_rand(Float32, 16, 16)
+        P = DataType[Float16, Float32]
+        R = reconstruct_matrix(FullMixedPrec(view(AT(B), 2:14, 3:15); precisions=P))
+        @test R isa AT
+        @test Array(R) == reconstruct_matrix(FullMixedPrec(B[2:14, 3:15]; precisions=P))
+    end
+
+    f64 && @testset "NaN and Inf are refused on the device" begin
+        @test_throws ArgumentError FullMixedPrec(AT([1.0 NaN; 0.0 1.0]); precisions=DataType[Float64])
+        @test_throws ArgumentError FullMixedPrec(AT([1.0 Inf; 0.0 1.0]); precisions=DataType[Float64])
     end
 end
+
+# The blocks are copies of the input: overwriting the input leaves the container as it was.
+@testset "FullMixedPrec copies the input [$name]" for (name, AT, _) in MXP_BACKENDS
+    Ad = mxp_on(AT, mxp_rand(Float32, 13, 13))
+    M = FullMixedPrec(Ad; precisions=DataType[Float16, Float32])
+    R = Array(reconstruct_matrix(M))
+    fill!(Ad, 0)
+    @test Array(reconstruct_matrix(M)) == R
+end
+

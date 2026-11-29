@@ -91,7 +91,8 @@ end
     reconstruct_matrix(A::FullMixedPrec{T_Base}) -> AbstractMatrix{T_Base}
 
 Copies the hierarchical mixed-precision matrix back into one dense array with element type
-`T_Base`, of the same array type as the stored blocks, with each block's scale applied.
+`T_Base`, of the same array type as the stored blocks, with each block's scale applied. For
+`transpose(A)` or `adjoint(A)` of a container it returns the transpose of that dense array.
 
 # Examples
 ```jldoctest

@@ -95,7 +95,7 @@ function ttmqr!(side::Char, trans::Char, m1::Integer, n1::Integer, m2::Integer, 
 end
 
 """
-    ttmqr!(side, trans, A1, A2, V, T, ib) -> (A1, A2)
+    ttmqr!(side, trans, A1, A2, V, T)
     
 Helper function for triangular-trapezoidal matrix transformation.
 
@@ -105,11 +105,10 @@ Helper function for triangular-trapezoidal matrix transformation.
 - `A1`: Upper triangular matrix to be updated
 - `A2`: Trapezoidal matrix to be updated
 - `V`: Reflector vectors matrix
-- `T`: Block reflector matrix
-- `ib`: Block size
+- `T`: Block reflector matrix. The block size is `ib = size(T, 1)`.
 
-# Returns  
-- Modified `A1` and `A2`
+# Returns
+- `nothing`. `A1` and `A2` are transformed in place.
 
 # Examples
 ```jldoctest

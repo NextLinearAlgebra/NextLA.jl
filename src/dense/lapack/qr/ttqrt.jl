@@ -9,22 +9,21 @@
         mi = min(r, m)  # rows from A2 for this column
         alpha = @inbounds A1[r, r]
         alphar, alphai = real(alpha), imag(alpha)
-        xnorm_sq = zero(real(T))
+        xnorm_sq = zero(_hh_acc(real(T)))   # Float32 for Float16 (B37)
         for p in 1:mi
             vp = @inbounds A2[p, r]
-            xnorm_sq += real(vp)^2 + imag(vp)^2
+            xnorm_sq += _hh_acc(real(T))(real(vp))^2 + _hh_acc(real(T))(imag(vp))^2
         end
-        xnorm = sqrt(xnorm_sq)
-        if xnorm == zero(real(T)) && alphai == zero(real(T))
+        if iszero(xnorm_sq) && alphai == zero(real(T))
             @inbounds tau[r] = zero0
             continue
         end
-        beta = -copysign(sqrt(alphar^2 + alphai^2 + xnorm_sq), alphar)
-        tau_val = T <: Complex ? Complex((beta - alphar) / beta, -alphai / beta) : (beta - alphar) / beta
+        beta = _hh_beta(alphar, alphai, xnorm_sq)
+        tau_val = T <: Complex ? Complex((beta - alphar) / beta, -alphai / beta) : _hh_tau(beta, alphar)
         denom = alpha - beta
         dr, di = real(denom), imag(denom)
         abs2_d = dr * dr + di * di
-        scale = T <: Complex ? Complex(dr / abs2_d, -di / abs2_d) : one / denom
+        scale = T <: Complex ? Complex(dr / abs2_d, -di / abs2_d) : _hh_rcp(alpha, beta)
         for p in 1:mi
             @inbounds A2[p, r] *= scale
         end

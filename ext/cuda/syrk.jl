@@ -15,6 +15,12 @@ function NextLA.syrk!(uplo::Char,
                       A::CUDA.StridedCuMatrix{<:Any},
                       beta,
                       C::CUDA.StridedCuMatrix{<:Any})
+    if _rowstrided(A) || _rowstrided(C)
+        Cc = _contig(C)
+        CUBLAS.syrk!(uplo, trans, alpha, _contig(A), beta, Cc)
+        Cc === C || (C .= Cc)
+        return C
+    end
     return CUBLAS.syrk!(uplo, trans, alpha, A, beta, C)
 end
 

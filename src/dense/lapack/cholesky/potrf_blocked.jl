@@ -46,7 +46,7 @@ const CHOL_STRIDE = CHOL_BLOCK + 1
     for k in 1:N
         diag_idx = (k - 1) * CHOL_STRIDE + k
         if tx == 1
-            @inbounds tile[diag_idx] = sqrt(tile[diag_idx])
+            @inbounds tile[diag_idx] = _chol_sqrt(tile[diag_idx])
         end
 
         @synchronize
@@ -103,12 +103,16 @@ end
 """
     cholesky_blocked!(A; block = 64, threads = 512, kernel = :shared) -> A
 
-In-place right-looking blocked Cholesky, `A = L * Lᵀ`, writing `L` into the lower
-triangle of `A` and leaving the strict upper triangle untouched.
+In-place left-looking blocked Cholesky, `A = L * Lᵀ`, writing `L` into the lower
+triangle of `A`. The strict upper triangle outside the diagonal blocks is left
+untouched. Inside each diagonal block after the first, the GEMM also updates the
+strict upper triangle, so those entries no longer hold their input values.
 
-Each pass factors one diagonal block with a kernel, updates the panel below it
-with a triangular solve, and applies the trailing rank-`block` update. `block`
-must not exceed 64, the width both kernels are sized for.
+Each pass works on one block column. It first updates the whole block column (the
+diagonal block and the panel below it) with one GEMM against the columns already
+factored, then factors the diagonal block with a kernel, then solves for the panel
+below it with a triangular solve. There is no trailing update. `block` must not
+exceed 64, the width both kernels are sized for.
 
 `kernel` picks how a diagonal block is factored, and only that -- the panel
 solve and the trailing update are the same either way:
@@ -124,10 +128,8 @@ GPU only: the kernel is declared `cpu=false` on the branch this came from, and
 the CPU backend cannot run it. Use [`potrf!`](@ref) or [`potrf_recursive!`](@ref)
 there.
 
-!!! warning
-    No positive-definiteness check. The kernel takes `sqrt` of each diagonal
-    entry as it goes, so an indefinite matrix yields `NaN` rather than an error
-    or an `info` code — unlike `potrf!`, which reports through `info`.
+A matrix that is not positive definite throws `PosDefException(k)` at the first
+pivot that is not positive, with `A` partly factored (`NaN` from that column on).
 
 # Examples
 GPU only, so this example is not run as a doctest:
@@ -189,5 +191,6 @@ function cholesky_blocked!(A::AbstractMatrix; block::Integer = CHOL_BLOCK,
         end
     end
     KernelAbstractions.synchronize(backend)
+    _chol_check_diag(A)
     return A
 end

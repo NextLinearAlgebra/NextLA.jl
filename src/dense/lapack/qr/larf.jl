@@ -21,9 +21,10 @@ where tau is a scalar and v is a vector.
 - `work`: Workspace array
 
 # Algorithm
-The elementary reflector H is applied optimally by exploiting the structure
-of the reflector. The algorithm scans for the effective length of the reflector
-vector and the effective dimensions of the matrix to minimize operations.
+The reflector is applied with full sizes: all m (side = 'L') or n (side = 'R')
+entries of v and the whole of C are used. There is no scan for trailing zeros,
+so no scalar indexing is needed on a GPU. (`ilazlc` and `ilazlr`, which did that
+scan, are no longer called.)
 
 For side = 'L': Computes C := H * C = (I - tau * v * v^H) * C
 For side = 'R': Computes C := C * H = C * (I - tau * v * v^H)
@@ -37,7 +38,7 @@ function larf!(side::Char, m::Integer, n::Integer, v::AbstractVector{T}, incv::I
     zero0 = zero(eltype(C))
 
     if tau == zero0
-        return
+        return C
     end
 
     # Use full dimensions (GPU-agnostic: avoids scalar indexing in ilazlc/ilazlr and v-scan)
@@ -68,6 +69,7 @@ function larf!(side::Char, m::Integer, n::Integer, v::AbstractVector{T}, incv::I
         # Step 2: C := C - tau * w * v^H (rank-1 update)
         gerc!(-tau, wv, vv, cv)
     end
+    return C
 end
 
 """
@@ -148,16 +150,17 @@ function ilazlr(m, n, a)
 end
 
 """
-    larf!(side, A, tau, C) -> C
+    larf!(side, v, incv, tau, C) -> C
 
-Apply an elementary reflector H to a matrix C, where H = I - tau * A * A^H.
+Apply an elementary reflector H to a matrix C, where H = I - tau * v * v^H.
 
 This is a high-level interface to the elementary reflector application routine.
 The reflector can be applied from either the left (H*C) or right (C*H) side.
 
 # Arguments
 - `side`: Character specifying application side ('L' for left, 'R' for right)
-- `A`: Vector defining the elementary reflector
+- `v`: Vector defining the elementary reflector
+- `incv`: Increment for the elements of v (typically 1)
 - `tau`: Scalar factor for the reflector  
 - `C`: Matrix to be transformed in-place
 
@@ -165,8 +168,9 @@ The reflector can be applied from either the left (H*C) or right (C*H) side.
 - The modified matrix `C`
 
 # Input Validation
-- For side='L': length(A) must equal number of rows in C
-- For side='R': length(A) must equal number of columns in C
+- For side='L': length(v) must equal number of rows in C
+- For side='R': length(v) must equal number of columns in C
+- Otherwise, or if `side` is not 'L' or 'R', throws `ArgumentError`
 
 # Examples
 ```jldoctest

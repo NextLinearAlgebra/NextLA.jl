@@ -1,3 +1,6 @@
+# Hook for a vendor block-reflector update; the portable code below runs when it returns false.
+_larfb_vendor!(side, trans, m, n, k, V, T_mat, C, work) = false
+
 """
     larfb!(side, trans, direct, storev, m, n, k, v, ldv, t, c, work)
 
@@ -12,11 +15,11 @@ Implemented with Julia internal functions for matrix multiplication
     - 'N' : apply H
     - 'C' : apply H^H
 - 'direct':  indicates how H is formed from product of elementary reflectors
-    - 'F' : H = H(1) H(2) ... H(k) (Forward)
-    - 'B' : H = H(k) ... H(2) H(1) (Backward)
+    - 'F' : H = H(1) H(2) ... H(k) (Forward); the only value implemented
+    - 'B' : H = H(k) ... H(2) H(1) (Backward); not implemented, throws `ArgumentError`
 - 'storev': indcicates how the vectors which define the elementary reflectors are stored
-    - 'C' : columnwise
-    - 'R' : rowwise
+    - 'C' : columnwise; the only value implemented
+    - 'R' : rowwise; not implemented, throws `ArgumentError`
 - 'm': the number of rows of matrix c
 - 'n': the number of columns of matrix c
 - 'k': the order of marix t (= the number of elementary reflectors whose roduct defines the block reflector)
@@ -50,6 +53,9 @@ function larfb!(side::Char, trans::Char, direct::Char, storev::Char, m::Integer,
     if trans != 'N' && trans != 'C' && trans != 'T'
         throw(ArgumentError("trans must be 'N', 'C', or 'T', got '$trans'"))
     end
+
+    # A backend extension may apply the block reflector with its vendor BLAS (returns true).
+    _larfb_vendor!(side, trans, m, n, k, V, T_mat, C, work) && return
 
     Tzero = zero(T)
     one = oneunit(T)
@@ -163,11 +169,11 @@ block reflector coefficient matrix.
   - 'N': Apply H (no conjugate transpose)
   - 'C': Apply H^H (conjugate transpose)
 - `direct`: Character indicating how H is formed from elementary reflectors
-  - 'F': H = H(1) H(2) ... H(k) (Forward - first k reflectors)
-  - 'B': H = H(k) ... H(2) H(1) (Backward - last k reflectors)  
+  - 'F': H = H(1) H(2) ... H(k) (Forward); the only value implemented
+  - 'B': H = H(k) ... H(2) H(1) (Backward); not implemented, throws `ArgumentError`
 - `storev`: Character indicating how reflector vectors are stored in V
-  - 'C': Reflector vectors stored columnwise in V
-  - 'R': Reflector vectors stored rowwise in V
+  - 'C': Reflector vectors stored columnwise in V; the only value implemented
+  - 'R': Reflector vectors stored rowwise in V; not implemented, throws `ArgumentError`
 - `V`: Matrix containing the elementary reflector vectors
 - `T`: Upper triangular k×k matrix with block reflector coefficients
 - `C`: m×n matrix to be transformed in-place

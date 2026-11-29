@@ -17,7 +17,8 @@ under `ext/`, which Julia loads automatically when the matching GPU package is l
 | `NextLAoneAPIExt` | `using oneAPI` | oneMKL                         |
 | `NextLAMetalExt`  | `using Metal`  | Metal Performance Shaders      |
 
-Without any GPU package, every routine runs on the CPU, calling `LinearAlgebra.BLAS`/`LAPACK`
+Without any GPU package, every routine except [`cholesky_blocked!`](@ref) and
+[`tile_lu_factor!`](@ref) runs on the CPU, calling `LinearAlgebra.BLAS`/`LAPACK`
 where they cover the element type and portable Julia kernels otherwise.
 
 ## Usage
@@ -43,39 +44,57 @@ element types (other types fall back to the portable path where one exists).
 
 | Routine                                  | CPU         | CUDA     | AMDGPU   | oneAPI   | Metal    |
 |:-----------------------------------------|:------------|:---------|:---------|:---------|:---------|
-| [`gemm!`](@ref), [`recgemm!`](@ref)      | BLAS        | `mul!`   | `mul!`   | `mul!`   | `mul!`   |
+| [`gemm!`](@ref), [`recgemm!`](@ref)      | BLAS        | vendor (`Float32`), `mul!` otherwise | `mul!`   | `mul!`   | `mul!`   |
 | [`gemmEx!`](@ref) (mixed types)          | portable    | vendor   | vendor   | —        | —        |
-| [`gemm_batched!`](@ref)                  | loop        | vendor   | vendor   | vendor   | vendor   |
+| [`gemm_batched!`](@ref)                  | loop        | vendor   | vendor   | vendor (no pointer form) | vendor (3-D only) |
 | [`trsm!`](@ref), [`unified_rectrxm!`](@ref) | portable | vendor + portable | vendor + portable | portable | portable |
-| [`trsm_batched!`](@ref)                  | loop        | vendor   | vendor   | vendor   | vendor   |
-| [`syrk!`](@ref)                          | BLAS        | vendor   | vendor   | vendor   | vendor   |
+| [`trsm_batched!`](@ref)                  | loop        | vendor   | vendor   | vendor   | —        |
+| [`syrk!`](@ref)                          | BLAS        | vendor   | vendor   | vendor   | MPS GEMM |
 | [`recsyrk!`](@ref), [`SYRK_KERNEL!`](@ref) | portable  | portable | portable | portable | portable |
-| [`potrf!`](@ref)                         | LAPACK      | vendor   | vendor   | —        | vendor   |
-| [`potrf_batched!`](@ref)                 | loop        | vendor   | vendor   | vendor   | vendor   |
-| [`potrf_recursive!`](@ref)               | recursive   | recursive | recursive | needs `potrf!` | recursive |
+| [`potrf!`](@ref)                         | LAPACK      | vendor   | vendor   | —        | —        |
+| [`potrf_batched!`](@ref)                 | loop        | vendor   | vendor   | vendor   | —        |
+| [`potrf_recursive!`](@ref)               | recursive   | recursive | recursive | needs `potrf!` | needs `potrf!` |
 | [`lu_recursive!`](@ref) (leaf)           | `lu!(NoPivot())` | cuSOLVER `getrf` | rocSOLVER `getrf_npvt` | — | — |
 | [`cholesky_blocked!`](@ref)              | —           | portable | portable | portable | portable |
-| [`syrk_batched!`](@ref)                  | loop        | loop     | vendor   | vendor (strided), loop (pointer) | via [`gemm_batched!`](@ref) |
+| [`syrk_batched!`](@ref)                  | loop        | loop     | vendor   | vendor (strided), loop (pointer) | via [`gemm_batched!`](@ref) (3-D only) |
 | [`lu_base!`](@ref)                       | portable    | portable | portable | portable | portable |
 | [`tile_lu_factor!`](@ref)                | —           | portable | portable | portable | portable |
-| QR tile kernels (`geqrt!`, `tsqrt!`, `ttqrt!`, `unmqr!`, `tsmqr!`, `ttmqr!`, …) | portable | portable | portable | portable | portable |
+| QR tile kernels (`geqrt!`, `tsqrt!`, `ttqrt!`, `unmqr!`, `tsmqr!`, `ttmqr!`, …) | portable | portable; `larfb!` (so `unmqr!`) vendor for `Float32`, `ComplexF32` | portable | portable | portable |
 
 Notes:
 
 - [`gemmEx!`](@ref) with differing storage and compute types is a CUDA and AMDGPU feature; the CPU
   accepts any combination and accumulates in `compute_type`. oneAPI and Metal throw.
 - [`trsm!`](@ref) reaches cuBLAS/rocBLAS `trsm!` for `Float32`, `Float64`, `ComplexF32` and
-  `ComplexF64` dense matrices; `Float16`, views and the other backends take the portable recursion.
-- [`potrf!`](@ref) has no generic device fallback, so on a backend without a wrapper (oneAPI) it
-  throws instead of silently copying to the host. [`potrf_recursive!`](@ref) calls it at its leaves.
+  `ComplexF64` dense matrices; `Float16`, views on AMDGPU and the other backends take the recursion;
+  on CUDA, views go to cuBLAS too (a view whose rows are not consecutive is copied first). When the
+  recursion runs on CUDA (`Float16`, and the leaves of the mixed-precision solve), its leaf solves
+  and multiplies are cuBLAS `trsm!`/`trmm!` and its updates are cuBLAS GEMMs; `Float16` is worked in
+  `Float32` copies, as cuBLAS has no `Float16` TRSM.
+- [`gemm!`](@ref) on CUDA sends `Float32` matrices, views and transposes to cuBLAS. Other types call
+  `mul!`, which for a view of a device array can reach a generic GPU kernel, except when the output
+  shares a device buffer with an input without overlapping it (a one-column block of a recursion,
+  which newer Julia versions' `mul!` refuses): that case goes to cuBLAS too, with `Float16`
+  accumulating in `Float32` there (`mul!` accumulates `Float16` in `Float16`).
+- `larfb!`, and so `unmqr!`, applies the block reflector with cuBLAS GEMM/TRMM on CUDA for `Float32`
+  and `ComplexF32` (`side = 'L'`); `Float64` keeps the portable code, which is faster there.
+- [`potrf!`](@ref) has no generic device fallback, so on oneAPI and Metal, where NextLA has no
+  wrapper for it, it throws instead of silently copying to the host. [`potrf_recursive!`](@ref) calls
+  it at its leaves, so it needs [`potrf!`](@ref) too. Metal also throws for [`potrf_batched!`](@ref) and
+  [`trsm_batched!`](@ref).
+- [`gemm_batched!`](@ref) takes a 3-D array on every GPU backend. Metal does not take a vector of
+  matrices, and neither Metal nor oneAPI takes the pointer form; both throw `ArgumentError`. Metal's
+  [`syrk_batched!`](@ref) goes through [`gemm_batched!`](@ref), so it also needs a 3-D array.
 - `Float16` has no vendor SYRK, so recursive Cholesky in half precision uses [`recsyrk!`](@ref).
 - [`cholesky_blocked!`](@ref) is GPU-only: on the CPU it throws and points to [`potrf!`](@ref).
   [`tile_lu_factor!`](@ref) refuses the CPU because its kernels give wrong results there.
-- cuBLAS has no batched SYRK, so [`syrk_batched!`](@ref) loops single calls on CUDA; Metal has no SYRK
-  at all, and its single-matrix [`syrk!`](@ref) can overwrite the other triangle.
+- cuBLAS has no batched SYRK, so [`syrk_batched!`](@ref) loops single calls on CUDA. Metal has no SYRK
+  at all: its single-matrix [`syrk!`](@ref) is a full GEMM (MPS `matmul!`), so it also overwrites the
+  other triangle.
 - The AMDGPU fast path of [`unified_rectrxm!`](@ref) compiles and is selected for `ROCMatrix`
   arguments, but has not been run on AMD hardware.
-- The QR tile kernels are not exported (call them as `NextLA.geqrt!` and so on). Their CUDA runs
+- The QR tile kernels are not exported, except `parfb!` and `pemv!` (call the others as
+  `NextLA.geqrt!` and so on). Their CUDA runs
   pass the test suite on Julia 1.10.
 
 ## Element types
@@ -83,8 +102,8 @@ Notes:
 | Type                     | Notes                                                                   |
 |:-------------------------|:------------------------------------------------------------------------|
 | `Float64`, `Float32`     | Supported by every routine below.                                       |
-| `ComplexF64`, `ComplexF32` | Supported by every routine below; `cholesky_lower!` gives wrong results. |
-| `Float16`                | Portable kernels; GEMM accumulates in `Float32`. Not in the CPU batched routines or `getrf2!`. |
+| `ComplexF64`, `ComplexF32` | Supported by every routine below; `cholesky_lower!` gives wrong results, and `potrf_recursive!` is correct only when the matrix fits in one leaf (`n` ≤ `block_size`). |
+| `Float16`                | Portable kernels. `recgemm!`, `recsyrk!` and the triangular solve and multiply accumulate in `Float32`; `gemm!` and `gemmEx!` accumulate in `Float16` on the CPU unless `gemmEx!` is given `compute_type = Float32`. Not in `syrk!`, the CPU batched routines or `getrf2!`. |
 | `BFloat16`               | From [BFloat16s.jl](https://github.com/JuliaMath/BFloat16s.jl). As `Float16`, and no Cholesky (`potrf!`, `potrf_recursive!`). |
 | `Float8_E5M2`            | Storage type for mixed-precision off-diagonal blocks.                   |
 
@@ -98,7 +117,7 @@ paths take; other types use the portable code.
 | `gemm!` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `gemmEx!` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `recgemm!` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| `gemm_batched!` | ✓ | ✓ | — | — | ✓ | ✓ |
+| `gemm_batched!` | ✓ | ✓ | *refused* | *refused* | ✓ | ✓ |
 | `trsm!` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `trmm!` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `unified_rectrxm!` (solve) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |

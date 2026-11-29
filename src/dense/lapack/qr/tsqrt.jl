@@ -1,47 +1,3 @@
-"""
-    tsqrt!(m, n, ib, A1, A2, T, tau, work)
-
-Compute the QR factorization of an (m+n)-by-n triangular-pentagonal matrix
-using the compact WY representation.
-
-This routine computes the QR factorization of a triangular-pentagonal matrix:
-    [ A1 ]
-    [ A2 ]
-where A1 is n-by-n upper triangular and A2 is m-by-n general.
-
-The factorization has the form:
-    [ A1 ] = Q * [ R ]
-    [ A2 ]       [ 0 ]
-where Q is orthogonal and R is upper triangular.
-
-# Arguments
-- `m`: Number of rows of the pentagonal part A2
-- `n`: Number of columns of the triangular-pentagonal matrix  
-- `ib`: Block size for the compact WY representation
-- `A1`: n×n upper triangular matrix (modified in-place)
-- `A2`: m×n general matrix (modified in-place) 
-- `T`: ib×n matrix to store block reflector coefficients
-- `tau`: Vector of length n to store reflector scalar factors
-- `work`: Workspace array of length ib×n
-
-# Algorithm
-The algorithm proceeds in blocks of size ib:
-1. For each block, generate elementary reflectors to zero the pentagonal part
-2. Apply reflectors to remaining columns using efficient block updates
-3. Store reflector coefficients in compact WY form in matrix T
-
-The compact WY representation allows for efficient application of the 
-orthogonal factor Q using block operations.
-
-# Input Validation
-All dimension parameters must be non-negative and leading dimensions
-must satisfy minimum requirements for valid matrix storage.
-
-# Notes
-This is a low-level computational routine typically called by higher-level
-QR factorization interfaces. The matrices A1, A2 are modified in-place
-to store the R factor and reflector vectors respectively.
-"""
 # Kernel: single work item runs one block (avoids host-side scalar indexing on GPU)
 @kernel unsafe_indices=true function tsqrt_block_kernel!(A1, A2, T_matrix, tau, work, m::Int, n::Int, ib::Int, ii::Int, sb::Int)
     @uniform T = eltype(A1)
@@ -52,22 +8,21 @@ to store the R factor and reflector vectors respectively.
         r = ii + i - 1
         alpha = @inbounds A1[r, r]
         alphar, alphai = real(alpha), imag(alpha)
-        xnorm_sq = zero(real(T))
+        xnorm_sq = zero(_hh_acc(real(T)))   # Float32 for Float16 (B37)
         for p in 1:m
             vp = @inbounds A2[p, r]
-            xnorm_sq += real(vp)^2 + imag(vp)^2
+            xnorm_sq += _hh_acc(real(T))(real(vp))^2 + _hh_acc(real(T))(imag(vp))^2
         end
-        xnorm = sqrt(xnorm_sq)
-        if xnorm == zero(real(T)) && alphai == zero(real(T))
+        if iszero(xnorm_sq) && alphai == zero(real(T))
             @inbounds tau[r] = zero0
             continue
         end
-        beta = -copysign(sqrt(alphar^2 + alphai^2 + xnorm_sq), alphar)
-        tau_val = T <: Complex ? Complex((beta - alphar) / beta, -alphai / beta) : (beta - alphar) / beta
+        beta = _hh_beta(alphar, alphai, xnorm_sq)
+        tau_val = T <: Complex ? Complex((beta - alphar) / beta, -alphai / beta) : _hh_tau(beta, alphar)
         denom = alpha - beta
         dr, di = real(denom), imag(denom)
         abs2_d = dr * dr + di * di
-        scale = T <: Complex ? Complex(dr / abs2_d, -di / abs2_d) : one / denom
+        scale = T <: Complex ? Complex(dr / abs2_d, -di / abs2_d) : _hh_rcp(alpha, beta)
         for p in 1:m
             @inbounds A2[p, r] *= scale
         end
@@ -125,6 +80,50 @@ to store the R factor and reflector vectors respectively.
     end
 end
 
+"""
+    tsqrt!(m, n, ib, A1, A2, T, tau, work)
+
+Compute the QR factorization of an (m+n)-by-n triangular-pentagonal matrix
+using the compact WY representation.
+
+This routine computes the QR factorization of a triangular-pentagonal matrix:
+    [ A1 ]
+    [ A2 ]
+where A1 is n-by-n upper triangular and A2 is m-by-n general.
+
+The factorization has the form:
+    [ A1 ] = Q * [ R ]
+    [ A2 ]       [ 0 ]
+where Q is orthogonal and R is upper triangular.
+
+# Arguments
+- `m`: Number of rows of the pentagonal part A2
+- `n`: Number of columns of the triangular-pentagonal matrix  
+- `ib`: Block size for the compact WY representation
+- `A1`: n×n upper triangular matrix (modified in-place)
+- `A2`: m×n general matrix (modified in-place) 
+- `T`: ib×n matrix to store block reflector coefficients
+- `tau`: Vector of length n to store reflector scalar factors
+- `work`: Workspace array of length ib×n
+
+# Algorithm
+The algorithm proceeds in blocks of size ib:
+1. For each block, generate elementary reflectors to zero the pentagonal part
+2. Apply reflectors to remaining columns using efficient block updates
+3. Store reflector coefficients in compact WY form in matrix T
+
+The compact WY representation allows for efficient application of the 
+orthogonal factor Q using block operations.
+
+# Input Validation
+`m`, `n` and `ib` must be non-negative; otherwise throws `ArgumentError`.
+Returns `nothing`.
+
+# Notes
+This is a low-level computational routine typically called by higher-level
+QR factorization interfaces. The matrices A1, A2 are modified in-place
+to store the R factor and reflector vectors respectively.
+"""
 function tsqrt!(m::Integer, n::Integer, ib::Integer, A1::AbstractMatrix{T}, A2::AbstractMatrix{T}, T_matrix::AbstractMatrix{T}, tau::AbstractVector{T}, work::AbstractVector{T}) where {T}
     if m < 0
         throw(ArgumentError("m must be non-negative, got $m"))
@@ -156,7 +155,7 @@ function tsqrt!(m::Integer, n::Integer, ib::Integer, A1::AbstractMatrix{T}, A2::
 end
 
 """
-    tsqrt!(A1, A2, ib) -> (A1, A2, T, tau)
+    tsqrt!(A1, A2, T)
     
 Compute QR factorization of a triangular-pentagonal matrix using block algorithm.
 
@@ -167,18 +166,18 @@ upper triangular and A2 is general.
 # Arguments
 - `A1`: n×n upper triangular matrix (modified in-place to store R factor)
 - `A2`: m×n general matrix (modified in-place to store reflector vectors)
-- `ib`: Block size for the algorithm (typically 32-64 for good performance)
+- `T`: ib×n matrix, filled in place with the block reflector coefficients.
+  The block size is `ib = size(T, 1)` (typically 32-64 for good performance).
 
 # Returns
-- Modified `A1`: Contains the R factor of the QR factorization  
-- Modified `A2`: Contains the elementary reflector vectors
-- `T`: ib×n matrix containing block reflector coefficients
-- `tau`: Length-n vector containing reflector scaling factors
+- `nothing`. `A1` holds R, `A2` holds the reflector vectors and `T` holds the
+  block reflector coefficients. The scalar factors `tau` are computed in a
+  temporary vector and not returned.
 
 # Input Validation
-- A1 must be square (n×n)
-- A2 must have same number of columns as A1 (m×n)
-- Block size ib should be positive and ≤ n for efficiency
+- A1 should be square (n×n) and A2 should have the same number of columns (m×n);
+  these are not checked
+- Block size ib = size(T, 1) must be positive; otherwise throws `ArgumentError`
 
 # Algorithm Notes  
 Uses blocked algorithm for efficiency with large matrices. The compact WY

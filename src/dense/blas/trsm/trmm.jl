@@ -22,7 +22,7 @@ export LeftLowerTRMM!, LeftUpperTRMM!, RightLowerTRMM!, RightUpperTRMM!
 # A is limited to matrix size 16×16 due to shared memory constraints
 
 """
-    LeftLowerTRMM_kernel!(A, B, ::Val{BANK}=Val(1))
+    LeftLowerTRMM_kernel!(A, B, ::Val{U}, ::Val{BANK}=Val(1))
 
 GPU kernel for left-sided lower triangular matrix multiplication.
 
@@ -32,6 +32,7 @@ Uses shared memory tiling with configurable bank offset to avoid conflicts.
 # Arguments
 - `A::AbstractMatrix`: N×N lower triangular coefficient matrix
 - `B::AbstractMatrix`: N×M target matrix (modified in-place) 
+- `U::Bool`: if `true`, the diagonal of `A` is taken as one (unit diagonal)
 - `BANK::Int`: Memory bank offset to avoid conflicts (default: 1)
 
 # Implementation Notes
@@ -314,15 +315,26 @@ end
 
 
 
+# The kernels hold the triangle in one tile of n_threads[1] rows: A is k×k with k ≤ n_threads[1].
+function _trmm_driver_check(A, k, n_threads)
+    size(A) == (k, k) || throw(DimensionMismatch("A must be $k×$k for this B, got $(size(A, 1))×$(size(A, 2))"))
+    k <= n_threads[1] || throw(ArgumentError("the TRMM kernels take a triangle of at most $(n_threads[1]) rows, got $k; trmm! and unified_rectrxm! recurse for larger ones"))
+    return nothing
+end
+
 """
-    LeftLowerTRMM!(A, B; n_threads=(16,16))
+    LeftLowerTRMM!(A, B, unitdiag=false; n_threads=(16,16))
 
 Perform left-sided lower triangular matrix multiplication: B := A * B
 
 # Arguments
 - `A::AbstractMatrix`: N×N lower triangular coefficient matrix
 - `B::AbstractMatrix`: N×M target matrix (modified in-place)
+- `unitdiag::Bool`: if `true`, the diagonal of `A` is taken as one (default: `false`)
 - `n_threads::Tuple`: Thread block dimensions (default: (16,16))
+
+`A` may have at most `n_threads[1]` (16) rows; a larger `A` throws `ArgumentError`.
+Use [`trmm!`](@ref) for larger triangles.
 
 # Implementation Notes
 - Uses GPU acceleration with optimized kernel
@@ -330,6 +342,7 @@ Perform left-sided lower triangular matrix multiplication: B := A * B
 - NDRange is padded to handle boundary conditions
 """
 function LeftLowerTRMM!(A, B, unitdiag::Bool=false; n_threads = (16,16))
+    _trmm_driver_check(A, size(B, 1), n_threads)
     backend = get_backend(A)
     # Calculate NDRange with padding to handle boundary threads
     Ndrange = max(size(A), size(B))
@@ -338,16 +351,21 @@ function LeftLowerTRMM!(A, B, unitdiag::Bool=false; n_threads = (16,16))
 end
 
 """
-    LeftUpperTRMM!(A, B; n_threads=(16,16))
+    LeftUpperTRMM!(A, B, unitdiag=false; n_threads=(16,16))
 
 Perform left-sided upper triangular matrix multiplication: B := A * B
 
 # Arguments
 - `A::AbstractMatrix`: N×N upper triangular coefficient matrix  
 - `B::AbstractMatrix`: N×M target matrix (modified in-place)
+- `unitdiag::Bool`: if `true`, the diagonal of `A` is taken as one (default: `false`)
 - `n_threads::Tuple`: Thread block dimensions (default: (16,16))
+
+`A` may have at most `n_threads[1]` (16) rows; a larger `A` throws `ArgumentError`.
+Use [`trmm!`](@ref) for larger triangles.
 """
 function LeftUpperTRMM!(A, B, unitdiag::Bool=false; n_threads = (16,16))
+    _trmm_driver_check(A, size(B, 1), n_threads)
     backend = get_backend(A)
     Ndrange = max(size(A), size(B))
     Ndrange = (Ndrange[1] + 16, Ndrange[2] + 16)
@@ -355,16 +373,21 @@ function LeftUpperTRMM!(A, B, unitdiag::Bool=false; n_threads = (16,16))
 end
 
 """
-    RightLowerTRMM!(A, B; n_threads=(16,16))
+    RightLowerTRMM!(A, B, unitdiag=false; n_threads=(16,16))
 
 Perform right-sided lower triangular matrix multiplication: B := B * A
 
 # Arguments
 - `A::AbstractMatrix`: N×N lower triangular coefficient matrix
 - `B::AbstractMatrix`: M×N target matrix (modified in-place)  
+- `unitdiag::Bool`: if `true`, the diagonal of `A` is taken as one (default: `false`)
 - `n_threads::Tuple`: Thread block dimensions (default: (16,16))
+
+`A` may have at most `n_threads[1]` (16) rows; a larger `A` throws `ArgumentError`.
+Use [`trmm!`](@ref) for larger triangles.
 """
 function RightLowerTRMM!(A, B, unitdiag::Bool=false; n_threads = (16,16))
+    _trmm_driver_check(A, size(B, 2), n_threads)
     backend = get_backend(A)
     Ndrange = max(size(A), size(B))
     Ndrange = (Ndrange[1] + 16, Ndrange[2] + 16)
@@ -372,16 +395,21 @@ function RightLowerTRMM!(A, B, unitdiag::Bool=false; n_threads = (16,16))
 end
 
 """
-    RightUpperTRMM!(A, B; n_threads=(16,16))
+    RightUpperTRMM!(A, B, unitdiag=false; n_threads=(16,16))
 
 Perform right-sided upper triangular matrix multiplication: B := B * A
 
 # Arguments  
 - `A::AbstractMatrix`: N×N upper triangular coefficient matrix
 - `B::AbstractMatrix`: M×N target matrix (modified in-place)
+- `unitdiag::Bool`: if `true`, the diagonal of `A` is taken as one (default: `false`)
 - `n_threads::Tuple`: Thread block dimensions (default: (16,16))
+
+`A` may have at most `n_threads[1]` (16) rows; a larger `A` throws `ArgumentError`.
+Use [`trmm!`](@ref) for larger triangles.
 """
 function RightUpperTRMM!(A, B, unitdiag::Bool=false; n_threads = (16,16))
+    _trmm_driver_check(A, size(B, 2), n_threads)
     backend = get_backend(A)
     Ndrange = max(size(A), size(B))
     Ndrange = (Ndrange[1] + 16, Ndrange[2] + 16)
@@ -391,8 +419,8 @@ end
 """
     trmm(side, uplo, transa, diag, A, B, alpha=1.0) -> B
 
-Performs triangular matrix multiplication with automatic parameter detection.
-This is a simplified interface for triangular matrix multiplication operations.
+Short form of [`trmm!`](@ref): the arguments are forwarded unchanged, with
+`alpha` last.
 
 # Arguments
 - `side::Char`: Operation side
@@ -405,12 +433,12 @@ This is a simplified interface for triangular matrix multiplication operations.
     - 'N': op(A) = A (no transpose)
     - 'T': op(A) = A^T (transpose)
     - 'C': op(A) = A^H (conjugate transpose)
-- `diag::Char`: Diagonal type (currently unused in GPU implementation)
+- `diag::Char`: Diagonal type
     - 'N': non-unit diagonal
     - 'U': unit diagonal
 - `A::AbstractMatrix`: Triangular coefficient matrix
 - `B::AbstractMatrix`: Target matrix (modified in-place)
-- `alpha`: Scalar multiplier (default: 1.0)
+- `alpha`: Scalar multiplier (default: `one(eltype(A))`)
 
 # Returns
 - Updated matrix B (same as input B, modified in-place)
@@ -419,40 +447,20 @@ This is a simplified interface for triangular matrix multiplication operations.
 ```jldoctest
 julia> using LinearAlgebra
 
-julia> n = 16;   # larger sizes give wrong results (known bug)
+julia> n = 16;
 
 julia> A = complex.(triu(randn(n, n)), triu(randn(n, n))); B = complex.(randn(n, 3), randn(n, 3)); B0 = copy(B);
 
-julia> NextLA.trmm('L', 'U', 'N', 'N', A, B);   # B = UpperTriangular(A) * B, returns nothing
+julia> NextLA.trmm('L', 'U', 'N', 'N', A, B);   # B = UpperTriangular(A) * B
 
 julia> B ≈ UpperTriangular(A) * B0
 true
 ```
 
 # Implementation Notes
-- Currently supports 'N' (no transpose) operations only
-- Uses GPU-accelerated kernels for computation
-- The transa and diag parameters are provided for interface compatibility
+- The same as `trmm!(side, uplo, transa, diag, alpha, A, B)`, which it calls
 """
-function trmm(side, uplo, transa, diag, A, B, alpha=one(eltype(A)))
-    # Apply scaling if alpha != 1
-    if alpha != one(eltype(A))
-        B .*= alpha
-    end
-    
-    # Dispatch to appropriate GPU kernel based on operation parameters
-    if side == 'L' && uplo == 'L'
-        LeftLowerTRMM!(A, B)
-    elseif side == 'L' && uplo == 'U' 
-        LeftUpperTRMM!(A, B)
-    elseif side == 'R' && uplo == 'L'
-        RightLowerTRMM!(A, B)
-    elseif side == 'R' && uplo == 'U'
-        RightUpperTRMM!(A, B)
-    else
-        error("Unsupported combination of side='$side', uplo='$uplo'")
-    end
-end
+trmm(side, uplo, transa, diag, A, B, alpha=one(eltype(A))) = trmm!(side, uplo, transa, diag, alpha, A, B)
 
 # The BLAS-order entry points. They live here, beside the kernels, rather than
 # in rectrxm.jl: unified_rectrxm! is the engine (recursion plus vendor fast
@@ -494,8 +502,8 @@ trmm!(side::Char, uplo::Char, transa::Char, diag::Char, alpha::Number,
 
 Triangular multiply into a separate output: `C := alpha * op(A) * B`
 (`side = 'L'`) or `C := alpha * B * op(A)` (`side = 'R'`), leaving `B` as it
-was. This is the argument list of cuBLAS / rocBLAS `trmm!` and of
-vicki-development's `wrappers.jl`; passing `C = B` gives the in-place form.
+was. This is the argument list of cuBLAS / rocBLAS `trmm!`; passing `C = B`
+gives the in-place form.
 `B` is copied into `C` and multiplied there by the in-place method, so it runs
 wherever that does.
 """

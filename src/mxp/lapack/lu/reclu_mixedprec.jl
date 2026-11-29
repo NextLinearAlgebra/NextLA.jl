@@ -1,7 +1,12 @@
-# The mixed-precision lu_recursive! spawns a level's two off-diagonal solves on
-# separate threads while the level has more than this many rows, by default.
+# The mixed-precision lu_recursive! runs a level's two off-diagonal solves as
+# concurrent tasks while the level has more than this many rows, by default.
 # recgemm!'s value for the same decision; not tuned.
 const RECLU_PARALLEL_THRESHOLD = 512
+
+# The LU of Aᵀ has its diagonal in L (Aᵀ = Uᵀ Lᵀ), so no flag on A's own factors gives it.
+lu_recursive!(::TransposedMixedPrec, block_size::Integer=LU_BLOCK_SIZE; parallel::Bool=false) =
+    throw(ArgumentError("lu_recursive! factors a FullMixedPrec, not its transpose; build the container " *
+                        "from the transposed matrix, or factor A and solve with trans = 'T'"))
 
 """
     lu_recursive!(A::FullMixedPrec, block_size::Integer=LU_BLOCK_SIZE;
@@ -12,7 +17,8 @@ factored by the dense `lu_recursive!` with `block_size`, each off-diagonal block
 against the factored diagonal block before it, and the trailing block is updated with
 `recgemm!`. `L` has a unit diagonal and is stored below it, `U` on and above it, as LAPACK's
 `getrf` stores them without pivots, so `A` must not need pivoting -- a diagonally dominant
-matrix, for example.
+matrix, for example. A zero pivot throws `ZeroPivotException` from a leaf, with `info` the
+column of that pivot counted in the whole matrix; `A` is then partly factored.
 
 An off-diagonal block is solved against the `T_Base` diagonal block on its stored values,
 since the solve is linear and its scale carries through, in a `T_Base` copy rounded back once
@@ -20,10 +26,13 @@ when it is narrower; a result past `floatmax` of the block's type is stored with
 scale raised. A leaf stored with a scale factor throws `ArgumentError`, since one scale cannot
 hold both `L` and `U`.
 
-With `parallel`, the two off-diagonal solves of a level, which are independent, run on
-separate threads at the top level and, below it, at each level with more than
+With `parallel`, the two off-diagonal solves of a level, which are independent, run as
+concurrent tasks (`@async`) at the top level and, below it, at each level with more than
 `RECLU_PARALLEL_THRESHOLD` rows; the trailing `recgemm!` uses its own threshold. `parallel =
-false` runs the whole factorization on the calling thread.
+false` runs them one after the other.
+
+`transpose(A)` throws `ArgumentError`: its factors are not the factors of `A` stored another
+way. Build the container from the transposed matrix, or factor `A` and solve with `trans = 'T'`.
 
 # Examples
 ```jldoctest
@@ -64,8 +73,8 @@ function lu_recursive!(A::FullMixedPrec{T_Base}, block_size::Integer=LU_BLOCK_SI
     end
     if parallel
         @sync begin
-            Threads.@spawn solve12()
-            Threads.@spawn solve21()
+            @async solve12()
+            @async solve21()
         end
     else
         solve12()
@@ -73,6 +82,8 @@ function lu_recursive!(A::FullMixedPrec{T_Base}, block_size::Integer=LU_BLOCK_SI
     end
     recgemm!(-(Float64(A.A21_scale) * Float64(A.A12_scale)), A.A21, A.A12, one(T_Base), A.A22;
              parallel=parallel && size(A.A22, 1) > RECGEMM_PARALLEL_THRESHOLD)
-    lu_recursive!(A.A22, block_size; parallel=parallel && size(A.A22, 1) > RECLU_PARALLEL_THRESHOLD)
+    _with_info_offset(size(A.A11, 1)) do
+        lu_recursive!(A.A22, block_size; parallel=parallel && size(A.A22, 1) > RECLU_PARALLEL_THRESHOLD)
+    end
     return A
 end

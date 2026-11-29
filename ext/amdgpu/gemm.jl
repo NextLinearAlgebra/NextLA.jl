@@ -6,6 +6,7 @@ function NextLA.gemmEx!(transA::Char,
                         beta,
                         C::AMDGPU.StridedROCMatrix;
                         compute_type::Type = NextLA.default_compute_type(alpha, A, B, beta, C))
+    transA, transB = uppercase(transA), uppercase(transB)   # BLAS takes either case
     NextLA._check_compute_type(compute_type)
     if NextLA._supports_native_gemm(eltype(A), eltype(B), eltype(C)) && compute_type == eltype(C)
         return rocBLAS.gemm!(transA, transB, eltype(C)(alpha), A, B, eltype(C)(beta), C)
@@ -33,6 +34,7 @@ function NextLA.gemm_batched!(transA::Char,
                               B::AbstractVector{<:AMDGPU.ROCArray{T, 2}},
                               beta,
                               C::AbstractVector{<:AMDGPU.ROCArray{T, 2}}) where {T}
+    transA, transB = uppercase(transA), uppercase(transB)   # BLAS takes either case
     return rocBLAS.gemm_batched!(transA, transB, T(alpha), A, B, T(beta), C)
 end
 
@@ -43,6 +45,7 @@ function NextLA.gemm_batched!(transA::Char,
                               B::AbstractVector{<:AMDGPU.StridedROCMatrix{T}},
                               beta,
                               C::AbstractVector{<:AMDGPU.StridedROCMatrix{T}}) where {T}
+    transA, transB = uppercase(transA), uppercase(transB)   # BLAS takes either case
     NextLA._check_batch_lengths(A, B, C)
     isempty(A) && return C
 
@@ -73,6 +76,7 @@ function NextLA.gemm_batched!(transA::Char,
                               B::AMDGPU.StridedROCArray{<:Any, 3},
                               beta,
                               C::AMDGPU.StridedROCArray{<:Any, 3})
+    transA, transB = uppercase(transA), uppercase(transB)   # BLAS takes either case
     if _supports_native_strided_batched(eltype(A), eltype(B), eltype(C))
         m, n, k, lda, ldb, ldc, strideA, strideB, strideC, batchC =
             NextLA._strided_batch_layout(transA, transB, A, B, C)
@@ -112,6 +116,7 @@ function NextLA.gemm_batched_ptrs!(transA::Char,
                                    Cptrs::AMDGPU.ROCArray,
                                    Cref::AbstractMatrix{T},
                                    batch_count::Integer) where {T}
+    transA, transB = uppercase(transA), uppercase(transB)   # BLAS takes either case
     batch_count <= 0 && return Cptrs
 
     m, n, k, lda, ldb, ldc = NextLA._gemm_dims(transA, transB, Aref, Bref, Cref)
@@ -142,6 +147,7 @@ function NextLA.gemmEx_batched_ptrs!(transA::Char,
                                      Cref::AbstractMatrix,
                                      batch_count::Integer;
                                      compute_type::Type = NextLA.default_compute_type(alpha, Aref, Bref, beta, Cref))
+    transA, transB = uppercase(transA), uppercase(transB)   # BLAS takes either case
     batch_count <= 0 && return Cptrs
 
     NextLA._check_compute_type(compute_type)
@@ -169,6 +175,7 @@ function NextLA.gemmEx_batched!(transA::Char,
                                 beta,
                                 C::AbstractVector{<:AMDGPU.ROCArray{<:Any, 2}};
                                 compute_type::Type = NextLA.default_compute_type(alpha, A, B, beta, C))
+    transA, transB = uppercase(transA), uppercase(transB)   # BLAS takes either case
     return _gemmEx_batched_vector!(transA, transB, alpha, A, B, beta, C, compute_type)
 end
 
@@ -198,6 +205,7 @@ function NextLA.gemmEx_batched!(transA::Char,
                                 beta,
                                 C::AbstractVector{<:AMDGPU.StridedROCMatrix{<:Any}};
                                 compute_type::Type = NextLA.default_compute_type(alpha, A, B, beta, C))
+    transA, transB = uppercase(transA), uppercase(transB)   # BLAS takes either case
     return _gemmEx_batched_vector!(transA, transB, alpha, A, B, beta, C, compute_type)
 end
 
@@ -209,6 +217,7 @@ function NextLA.gemmEx_batched!(transA::Char,
                                 beta,
                                 C::AMDGPU.StridedROCArray{<:Any, 3};
                                 compute_type::Type = NextLA.default_compute_type(alpha, A, B, beta, C))
+    transA, transB = uppercase(transA), uppercase(transB)   # BLAS takes either case
     NextLA._check_compute_type(compute_type)
     if eltype(A) == eltype(B) == eltype(C) &&
        compute_type == eltype(C)

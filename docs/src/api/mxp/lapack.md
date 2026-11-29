@@ -45,7 +45,8 @@ unified_rectrxm!('L', 'L', 'N', 1.0, 'S', L, X)    # L * Y = B
 unified_rectrxm!('L', 'L', 'T', 1.0, 'S', L, X)    # L' * X = Y
 
 relerr(X, Y) = norm(X - Y) / norm(Y)
-relerr(reconstruct_matrix(L), cholesky(S).L) < 1e-5 && relerr(X, S \ B) < 1e-5
+Lf = reconstruct_matrix(L)
+relerr(Lf * Lf', S) < 1e-5 && relerr(S * X, B) < 1e-5
 
 # output
 
@@ -70,7 +71,7 @@ X = copy(B)
 unified_rectrxm!('L', 'L', 'N', 'U', 1.0, 'S', M, X)   # L * Y = B, unit diagonal
 unified_rectrxm!('L', 'U', 'N', 'N', 1.0, 'S', M, X)   # U * X = Y
 
-norm(X - A \ B) / norm(A \ B) < 1e-5
+norm(A * X - B) / norm(B) < 1e-5
 
 # output
 

@@ -149,7 +149,7 @@ function unmqr!(side::Char, trans::Char, m::Integer, n::Integer, k::Integer, ib:
 end
 
 """
-    unmqr!(side, trans, A_qr, T, C, ib) -> C
+    unmqr!(side, trans, A, T, C) -> C
     
 Apply orthogonal matrix Q from QR factorization to matrix C.
 
@@ -164,17 +164,16 @@ to a general matrix C.
 - `trans`: Character specifying transpose operation  
   - 'N': Apply Q (no transpose)
   - 'C': Apply Q^H (conjugate transpose)
-- `A_qr`: QR factorization result from geqrt! (contains reflector vectors)
-- `T_matrix`: Block reflector coefficient matrix from geqrt!
+- `A`: QR factorization result from geqrt! (contains reflector vectors)
+- `T`: Block reflector coefficient matrix from geqrt!. The block size is `ib = size(T, 1)`.
 - `C`: Matrix to transform (modified in-place)
-- `ib`: Block size used in QR factorization
 
 # Returns
 - Modified matrix `C` after applying the orthogonal transformation
 
 # Input Validation
 - Matrix dimensions must be compatible with the QR factorization
-- Block size ib must be positive and consistent with T matrix dimensions
+- Block size ib = size(T, 1) must be positive
 - For side='L': number of rows of C must match Q dimension
 - For side='R': number of columns of C must match Q dimension
 
@@ -239,4 +238,5 @@ function unmqr!(side::Char, trans::Char, A::AbstractMatrix{T}, T_matrix::Abstrac
     
     # Call the core computational routine
     unmqr!(side, trans, m, n, k, ib, A, lda, T_matrix, C, work)
+    return C
 end

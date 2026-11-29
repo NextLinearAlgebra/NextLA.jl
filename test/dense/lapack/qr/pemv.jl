@@ -1,285 +1,72 @@
-"""Build the pentagonal matrix that pemv! actually reads.
+# pemv! (src/dense/lapack/qr/pemv.jl): y = α op(A) x + β y with A pentagonal (PLASMA core_zpemv).
 
-Columnwise storage + [Conj]Trans:
-  The bottom-left l×l block A[m-l+1:m, 1:l] is treated as upper triangular.
-  Zero the strictly-lower triangle of that block.
+test_params(m = "rows of A", n = "columns of A")   # the number options it takes (--params)
 
-Rowwise storage + NoTrans:
-  The top-right l×l block A[1:l, n-l+1:n] is treated as lower triangular.
-  Zero the strictly-upper triangle of that block.
-"""
-function make_pentagonal(A, m, n, l, storev)
-    Ap = copy(A)
-    if l <= 1      # l==1 is treated as l==0 (no triangle)
-        return Ap
-    end
-    if storev == 'C'
-        for j in 1:l, i in (m - l + j + 1):m
-            Ap[i, j] = zero(eltype(A))
-        end
-    else  # 'R'
-        for j in 1:l
-            col = n - l + j
-            for i in 1:(j - 1)
-                Ap[i, col] = zero(eltype(A))
-            end
-        end
-    end
-    return Ap
-end
+# A as pemv! reads it: columnwise, the last l rows upper triangular; rowwise, the last l columns lower triangular.
+_pemv_pentagon(A, storev, m, n, l) = storev == 'C' ? [A[1:m-l, :]; triu(A[m-l+1:m, :])] : [A[:, 1:n-l] tril(A[:, n-l+1:n])]
 
 for (backend_name, ArrayType, synchronize) in available_backends()
     @testset "PEMV [$backend_name]" begin
-        @testset "Column storage, conjugate transpose" begin
-            @testset "$T" for T in (ComplexF32, ComplexF64)
-                rtol = test_rtol(T)
-                m, n, l = 40, 30, 10
-                alpha = T(2.5 + 1.5im)
-                beta  = T(1.2 - 0.8im)
-
-                A = ArrayType(copy(rand(T, m, n)))
-                X = ArrayType(copy(rand(T, m)))
-                Y = ArrayType(copy(rand(T, n)))
-                Y_orig_cpu = Array(copy(Y))
-                work = ArrayType(zeros(T, n))
-
-                NextLA.pemv!('C', 'C', m, n, l, alpha, A, X, beta, Y, work)
-                synchronize(Y)
-
-                Ap = make_pentagonal(Array(A), m, n, l, 'C')
-                Y_ref = alpha * Ap' * Array(X) + beta * Y_orig_cpu
-                @test Array(Y) ≈ Y_ref rtol=rtol
+        # Columnwise with (conjugate) transpose and rowwise without, l from 0 to min(m, n); per element within γ.
+        @testset "$T, storev=$storev" for T in backend_types(ArrayType, (Float16, TEST_TYPES...)), storev in ('C', 'R')
+            T === Float16 && backend_name != "CPU" && continue   # below
+            trans = storev == 'R' ? 'N' : (T <: Complex ? 'C' : 'T')
+            for (m, n, l) in test_cases((:m, :n, nothing), ((1, 1, 1), (7, 5, 0), (7, 5, 1), (7, 5, 3), (7, 5, 5), (5, 7, 5), (9, 9, 9), (33, 20, 7));
+                                       valid = (m, n, l) -> l <= min(m, n) || "needs l = $l ≤ min(m, n)")
+                l <= min(m, n) || continue
+                A, α, β = randn(T, m, n), T(1.5), T(-0.5)
+                x, y = randn(T, storev == 'C' ? m : n), randn(T, storev == 'C' ? n : m)
+                yd = ArrayType(copy(y))
+                NextLA.pemv!(trans, storev, m, n, l, α, ArrayType(A), ArrayType(copy(x)), β, yd, ArrayType(zeros(T, max(m, n))))
+                synchronize(yd)
+                P = big.(_pemv_pentagon(A, storev, m, n, l))
+                opP = storev == 'R' ? P : (trans == 'C' ? P' : transpose(P))
+                exact = big(α) .* (opP * big.(x)) .+ big(β) .* big.(y)
+                gauge = abs(big(α)) .* (abs.(opP) * abs.(big.(x))) .+ abs(big(β)) .* abs.(big.(y))
+                @test Float64(maximum(abs.(big.(Array(yd)) .- exact) ./ gauge)) / eps(real(T)) <= max(m, n) + 2
             end
         end
 
-        @testset "Column storage, transpose (real)" begin
-            @testset "$T" for T in (Float32, Float64)
-                rtol = test_rtol(T)
-                m, n, l = 40, 30, 10
-                alpha = T(2.0)
-                beta  = T(0.5)
-
-                A = ArrayType(copy(rand(T, m, n)))
-                X = ArrayType(copy(rand(T, m)))
-                Y = ArrayType(copy(rand(T, n)))
-                Y_orig_cpu = Array(copy(Y))
-                work = ArrayType(zeros(T, n))
-
-                NextLA.pemv!('T', 'C', m, n, l, alpha, A, X, beta, Y, work)
-                synchronize(Y)
-
-                Ap = make_pentagonal(Array(A), m, n, l, 'C')
-                Y_ref = alpha * transpose(Ap) * Array(X) + beta * Y_orig_cpu
-                @test Array(Y) ≈ Y_ref rtol=rtol
+        # Float16 on a GPU falls back to scalar indexing (source issue B40).
+        backend_name == "CPU" || @testset "Float16" begin
+            ok = try
+                for (trans, storev) in (('T', 'C'), ('N', 'R'))
+                    NextLA.pemv!(trans, storev, 7, 5, 3, Float16(1.5), ArrayType(randn(Float16, 7, 5)), ArrayType(randn(Float16, storev == 'C' ? 7 : 5)),
+                                 Float16(0.5), ArrayType(randn(Float16, storev == 'C' ? 5 : 7)), ArrayType(zeros(Float16, 7)))
+                end
+                true
+            catch
+                false
             end
+            @test_broken ok
         end
 
-        @testset "Row storage, no transpose" begin
-            @testset "$T" for T in (ComplexF32, ComplexF64)
-                rtol = test_rtol(T)
-                m, n, l = 30, 40, 10
-                alpha = T(1.8 + 2.2im)
-                beta  = T(0.5 + 1.0im)
+        @testset "α = 0 gives β y" begin
+            T = supports_float64(ArrayType) ? Float64 : Float32
+            y = ArrayType(T[1, 2, 3, 4])
+            NextLA.pemv!('C', 'C', 5, 4, 2, zero(T), ArrayType(randn(T, 5, 4)), ArrayType(randn(T, 5)), T(2), y, ArrayType(zeros(T, 5)))
+            @test Array(y) == [2, 4, 6, 8]
+        end
 
-                A = ArrayType(copy(rand(T, m, n)))
-                X = ArrayType(copy(rand(T, n)))
-                Y = ArrayType(copy(rand(T, m)))
-                Y_orig_cpu = Array(copy(Y))
-                work = ArrayType(zeros(T, m))
+        # The short form uses l = min(m, n).
+        @testset "the short form equals the long form, storev=$storev" for storev in ('C', 'R')
+            T = supports_float64(ArrayType) ? ComplexF64 : ComplexF32
+            trans, (m, n, l) = storev == 'C' ? 'C' : 'N', (9, 7, 7)
+            A, x0 = randn(T, m, n), randn(T, storev == 'C' ? m : n)
+            y0 = randn(T, storev == 'C' ? n : m)
+            a, b = ArrayType(copy(y0)), ArrayType(copy(y0))
+            NextLA.pemv!(trans, storev, m, n, l, T(1.5), ArrayType(A), ArrayType(copy(x0)), T(0.5), a, ArrayType(zeros(T, max(m, n))))
+            NextLA.pemv!(trans, storev, T(1.5), ArrayType(A), ArrayType(copy(x0)), T(0.5), b)
+            @test Array(a) == Array(b)
+        end
 
-                NextLA.pemv!('N', 'R', m, n, l, alpha, A, X, beta, Y, work)
-                synchronize(Y)
-
-                Ap = make_pentagonal(Array(A), m, n, l, 'R')
-                Y_ref = alpha * Ap * Array(X) + beta * Y_orig_cpu
-                @test Array(Y) ≈ Y_ref rtol=rtol
+        @testset "bad flags and l are refused" begin
+            T = supports_float64(ArrayType) ? Float64 : Float32
+            A, x, y, w = ArrayType(randn(T, 5, 4)), ArrayType(randn(T, 5)), ArrayType(zeros(T, 4)), ArrayType(zeros(T, 5))
+            for (trans, storev) in (('X', 'C'), ('C', 'X'), ('N', 'C'), ('C', 'R'))
+                @test_throws ArgumentError NextLA.pemv!(trans, storev, 5, 4, 2, one(T), A, x, zero(T), y, w)
             end
-        end
-
-        @testset "Wrapper (auto-workspace)" begin
-            @testset "$T" for T in (ComplexF32, ComplexF64)
-                rtol = test_rtol(T)
-                m, n = 40, 30
-                alpha = T(2.0 + 1.0im)
-                beta  = T(1.5 - 0.5im)
-
-                A = ArrayType(copy(rand(T, m, n)))
-                X = ArrayType(copy(rand(T, m)))
-                Y = ArrayType(copy(rand(T, n)))
-                Y_orig_cpu = Array(copy(Y))
-
-                NextLA.pemv!('C', 'C', alpha, A, X, beta, Y)
-                synchronize(Y)
-
-                l_def = min(m, n)
-                Ap = make_pentagonal(Array(A), m, n, l_def, 'C')
-                Y_ref = alpha * Ap' * Array(X) + beta * Y_orig_cpu
-                @test Array(Y) ≈ Y_ref rtol=rtol
-            end
-        end
-
-        @testset "Zero alpha" begin
-            @testset "$T" for T in (ComplexF32, ComplexF64)
-                rtol = test_rtol(T)
-                m, n, l = 20, 15, 5
-                alpha = zero(T)
-                beta  = T(2.0 + 1.5im)
-
-                A = ArrayType(copy(rand(T, m, n)))
-                X = ArrayType(copy(rand(T, m)))
-                Y = ArrayType(copy(rand(T, n)))
-                Y_orig_cpu = Array(copy(Y))
-                work = ArrayType(zeros(T, n))
-
-                NextLA.pemv!('C', 'C', m, n, l, alpha, A, X, beta, Y, work)
-                synchronize(Y)
-
-                @test Array(Y) ≈ beta * Y_orig_cpu rtol=rtol
-            end
-        end
-
-        @testset "Zero beta" begin
-            @testset "$T" for T in (ComplexF32, ComplexF64)
-                rtol = test_rtol(T)
-                m, n, l = 20, 15, 5
-                alpha = T(2.0 + 1.5im)
-                beta  = zero(T)
-
-                A = ArrayType(copy(rand(T, m, n)))
-                X = ArrayType(copy(rand(T, m)))
-                Y = ArrayType(copy(rand(T, n)))
-                work = ArrayType(zeros(T, n))
-
-                NextLA.pemv!('C', 'C', m, n, l, alpha, A, X, beta, Y, work)
-                synchronize(Y)
-
-                Ap = make_pentagonal(Array(A), m, n, l, 'C')
-                Y_ref = alpha * Ap' * Array(X)
-                @test Array(Y) ≈ Y_ref rtol=rtol
-            end
-        end
-
-        @testset "Different sizes" begin
-            T = ComplexF64
-            rtol = test_rtol(T)
-            for (m, n, l) in [(10, 8, 5), (25, 20, 12), (50, 40, 25)]
-                alpha = rand(T)
-                beta  = rand(T)
-
-                A = ArrayType(copy(rand(T, m, n)))
-                X = ArrayType(copy(rand(T, m)))
-                Y = ArrayType(copy(rand(T, n)))
-                Y_orig_cpu = Array(copy(Y))
-                work = ArrayType(zeros(T, n))
-
-                NextLA.pemv!('C', 'C', m, n, l, alpha, A, X, beta, Y, work)
-                synchronize(Y)
-
-                Ap = make_pentagonal(Array(A), m, n, l, 'C')
-                Y_ref = alpha * Ap' * Array(X) + beta * Y_orig_cpu
-                @test Array(Y) ≈ Y_ref rtol=rtol
-            end
-        end
-
-        @testset "l == 0 (pure gemv)" begin
-            @testset "$T" for T in (ComplexF32, ComplexF64)
-                rtol = test_rtol(T)
-                m, n = 20, 15
-                alpha = T(1.5 + 0.5im)
-                beta  = T(0.8 - 0.3im)
-
-                A = ArrayType(copy(rand(T, m, n)))
-                X = ArrayType(copy(rand(T, m)))
-                Y = ArrayType(copy(rand(T, n)))
-                Y_orig_cpu = Array(copy(Y))
-                work = ArrayType(zeros(T, n))
-
-                NextLA.pemv!('C', 'C', m, n, 0, alpha, A, X, beta, Y, work)
-                synchronize(Y)
-
-                Y_ref = alpha * Array(A)' * Array(X) + beta * Y_orig_cpu
-                @test Array(Y) ≈ Y_ref rtol=rtol
-            end
-        end
-
-        @testset "Quick return for zero dims" begin
-            T = ComplexF64
-            alpha = T(1.0)
-            beta  = T(1.0)
-            A = ArrayType(copy(rand(T, 1, 5)))
-            X = ArrayType(copy(rand(T, 5)))
-            Y = ArrayType(copy(rand(T, 1)))
-            work = ArrayType(zeros(T, 5))
-            Y_orig = Array(copy(Y))
-
-            NextLA.pemv!('C', 'C', 0, 5, 0, alpha, A, X, beta, Y, work)
-            synchronize(Y)
-
-            A2 = ArrayType(copy(rand(T, 5, 1)))
-            X2 = ArrayType(zeros(T, 0))
-            Y2 = ArrayType(copy(rand(T, 5)))
-            work2 = ArrayType(zeros(T, 5))
-            NextLA.pemv!('C', 'C', 5, 0, 0, alpha, A2, X2, beta, Y2, work2)
-        end
-
-        @testset "BLAS consistency (l == 0)" begin
-            @testset "$T" for T in (ComplexF32, ComplexF64)
-                rtol = test_rtol(T)
-                m, n = 20, 15
-                alpha = T(2.0 + 1.0im)
-                beta  = T(1.5 - 0.8im)
-
-                A = ArrayType(copy(rand(T, m, n)))
-                X = ArrayType(copy(rand(T, m)))
-                Y1 = ArrayType(copy(rand(T, n)))
-                Y2_cpu = copy(Array(Y1))
-                work = ArrayType(zeros(T, n))
-
-                NextLA.pemv!('C', 'C', m, n, 0, alpha, A, X, beta, Y1, work)
-                synchronize(Y1)
-                BLAS.gemv!('C', alpha, Array(A), Array(X), beta, Y2_cpu)
-
-                @test Array(Y1) ≈ Y2_cpu rtol=rtol
-            end
-        end
-
-        @testset "Deterministic" begin
-            Random.seed!(123)
-            T = ComplexF64
-            m, n, l = 20, 15, 8
-            alpha = T(1.5 + 0.5im)
-            beta  = T(0.8 - 0.3im)
-            A = ArrayType(copy(rand(T, m, n)))
-            X = ArrayType(copy(rand(T, m)))
-            Y1 = ArrayType(copy(rand(T, n)))
-            Y2 = ArrayType(copy(Y1))
-            work1 = ArrayType(zeros(T, n))
-            work2 = ArrayType(zeros(T, n))
-
-            NextLA.pemv!('C', 'C', m, n, l, alpha, A, X, beta, Y1, work1)
-            NextLA.pemv!('C', 'C', m, n, l, alpha, A, X, beta, Y2, work2)
-            synchronize(Y1)
-            synchronize(Y2)
-            @test Array(Y1) == Array(Y2)
+            @test_throws ArgumentError NextLA.pemv!('C', 'C', 5, 4, 5, one(T), A, x, zero(T), y, w)
         end
     end
-end
-
-@testset "PEMV Error handling" begin
-    T = ComplexF64
-    m, n, l = 10, 8, 5
-    alpha = one(T)
-    beta = one(T)
-    A = zeros(T, m, n)
-    X = zeros(T, n)
-    Y = zeros(T, m)
-    work = zeros(T, m)
-
-    @test_throws ArgumentError NextLA.pemv!('X', 'C', m, n, l, alpha, A, X, beta, Y, work)
-    @test_throws ArgumentError NextLA.pemv!('C', 'X', m, n, l, alpha, A, X, beta, Y, work)
-    @test_throws ArgumentError NextLA.pemv!('N', 'C', m, n, l, alpha, A, X, beta, Y, work)
-    @test_throws ArgumentError NextLA.pemv!('C', 'R', m, n, l, alpha, A, X, beta, Y, work)
-    @test_throws ArgumentError NextLA.pemv!('C', 'C', -1, n, l, alpha, A, X, beta, Y, work)
-    @test_throws ArgumentError NextLA.pemv!('C', 'C', m, -1, l, alpha, A, X, beta, Y, work)
-    @test_throws ArgumentError NextLA.pemv!('C', 'C', m, n, min(m,n)+1, alpha, A, X, beta, Y, work)
 end

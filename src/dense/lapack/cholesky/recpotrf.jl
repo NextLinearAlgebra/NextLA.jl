@@ -14,17 +14,15 @@ for `uplo = 'L'`, or `A = Uᵀ * U` with `U` in the upper triangle for `'U'`.
 The recursion splits `A` into a 2x2 block scheme and stops once a sub-block is
 `block_size` or smaller, at which point it falls back to [`potrf!`](@ref).
 
-The panel solve always goes through [`unified_rectrxm!`](@ref), main's portable
-triangular solve. The branch called a vendor `trsm!` from `src/wrappers.jl` for
-everything but `Float16`; that file is not merged, and `BLAS.trsm!` would pin
-this routine to the CPU, so the recursive path is used throughout. The rank-k
-update still splits: `syrk!` reaches BLAS or the vendor library, but has no
-`Float16` method anywhere, so half precision takes [`recsyrk!`](@ref).
+The panel solve always goes through [`unified_rectrxm!`](@ref), the portable
+triangular solve, so the routine is not tied to the CPU. The rank-k update uses
+`syrk!`, which reaches BLAS or the vendor library; `syrk!` has no `Float16`
+method, so half precision takes [`recsyrk!`](@ref).
 
 The other triangle is not referenced and is left as it was on entry. A matrix that is not
 positive definite throws `PosDefException(k)`, `k` the order of the first leading minor that
 is not, as `LinearAlgebra.cholesky!` does; `A` is then partly factored. The recursion splits
-`n` at the largest power of two below it (at `n ÷ 2` when `n` is one).
+`n` at the largest power of two below it (at `n ÷ 2` when `n` is a power of two).
 
 # Examples
 ```jldoctest

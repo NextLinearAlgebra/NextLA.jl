@@ -1,5 +1,15 @@
 export CompletePivoting, RowMaximum, RowNonZero, NoPivot, lupivottype, lu!, getrf2!, laswp, geru!, getc2!
 
+import LinearAlgebra: lupivottype   # exported above; the default pivot for lu!(A::NextLAMatrix)
+
+"""
+    CompletePivoting()
+
+Pivoting strategy for LU with row and column interchanges, giving `A = P * L * U * Q` with
+`P` and `Q` permutation matrices. It has no fields. Pass it to
+`lu!(A::NextLAMatrix, CompletePivoting())` or to `getc2!`; both return a `NextLA.LU`, which
+holds the row pivots in `ipiv` and the column pivots in `jpiv`.
+"""
 struct CompletePivoting <: PivotingStrategy end
 
 struct LU{T,S<:AbstractMatrix{T},P<:AbstractVector{<:Integer}}
@@ -12,12 +22,6 @@ struct LU{T,S<:AbstractMatrix{T},P<:AbstractVector{<:Integer}}
         new{T,S,P}(factors, ipiv, jpiv, info)
     end
 end
-
-LU(factors::AbstractMatrix{T}, ipiv::AbstractVector{<:Integer}, jpiv::AbstractVector{<:Integer}, info::BlasInt) where {T} =
-    LU{T,typeof(factors),typeof(ipiv)}(factors, ipiv, info)
-
-LU{T}(factors::AbstractMatrix, ipiv::AbstractVector{<:Integer},  jpiv::AbstractVector{<:Integer}, info::Integer) where {T} =
-    LU(convert(AbstractMatrix{T}, factors), ipiv, BlasInt(info))
 
 checknozeropivot(info) = info == 0 || throw(LinearAlgebra.ZeroPivotException(info))
 
@@ -169,7 +173,7 @@ end
 
 
 """
-    getrf2!(A::AbstractMatrix{T}, ipiv::AbstractVector{Int}, info::Ref{Int})
+    getrf2!(A::AbstractMatrix{T}, ipiv::AbstractVector{Int}, info::Int) -> (A, ipiv, info)
 
 Computes an LU factorization of a general M-by-N matrix A using partial pivoting with row exchanges.
 The factorization has form 
@@ -177,7 +181,8 @@ The factorization has form
 where P is a permutation matrix, L is lower triangula with unit diagonal elements (lower trapezoidal if m > n),
 and U is upper triangular (upper trapezoidal if m < n)
 
-This is the recursive form of the algorithm. 
+This is the recursive form of the algorithm. `T` must be a BLAS float: `Float32`, `Float64`,
+`ComplexF32` or `ComplexF64`. The call returns `(A, ipiv, info)`.
 
 # Arguments
 - 'A' : matrix, dimension (m,n)
@@ -187,7 +192,8 @@ This is the recursive form of the algorithm.
 - 'ipiv' : dimension (min(m,n))
     - the pivot indicies; for 1 <= i <= min(m,n), row i of the matrix was interchanged with row ipiv[i]
 
-- 'info' : 
+- 'info' : an `Int`; the value passed in is ignored. The status comes back as the third
+  element of the returned tuple:
     - =0: successful exit
     - <0: if info = -i, the i-th argument had an illegal value
     - >0: if info = i, U[i,i] is exactly zero. The factorization has been completed, but the factor U is exactly singular and division by zero will occur if it is used to solve a system of equations
@@ -332,10 +338,12 @@ function getrf2!(A::AbstractMatrix{T}, ipiv::AbstractVector{Int}, info::Int)  wh
 end
 
 """
-lu!(A::DLAArray{T}, ::CompletePivoting; check::Bool = true,  allowsingular::Bool = false) where {T<:BlasFloat}
+    getc2!(A::NextLAMatrix{T}, ::CompletePivoting; check::Bool = true, allowsingular::Bool = false) where {T<:BlasFloat} -> NextLA.LU
 
 Computes an LU factorization with complete pivoting of the n-by-n matrix A. The factorization has the form A = P * L * U * Q,
 where P and Q are permutation matrices, L is lower triangular with unit diagonal elements and U is upper triangular.
+It returns a `NextLA.LU` holding the factors, the row pivots `ipiv` and the column pivots `jpiv`.
+A pivot smaller than `smin` throws `SingularException`, unless `check = false` or `allowsingular = true`.
 
 # Arguments
 - 'A' : matrix, dimension (n,n)
@@ -520,6 +528,22 @@ function geru!(alpha::T, x::AbstractVector{T}, y::AbstractVector{T}, A::Abstract
     return 
 end
 
+"""
+    laswp(A::AbstractMatrix, first::Integer, last::Integer, ipiv::AbstractVector{Int}, incx::Integer) -> nothing
+
+Applies the row interchanges in `ipiv` to `A`, in place, as LAPACK's `laswp` does: for each
+`i` from `first` to `last`, row `i` of `A` is swapped with row `ipiv[i]`, over all columns.
+
+# Arguments
+- `A`: the matrix whose rows are swapped, in place.
+- `first`, `last`: the first and last entries of `ipiv` to apply.
+- `ipiv`: the pivot indices, as `getrf2!` returns them.
+- `incx`: `1` applies the interchanges in order, from `first` to `last`; `-1` applies them in
+  reverse order, from `last` to `first`; `0` does nothing. The code always steps through
+  `ipiv` one entry at a time, so use `1` or `-1`.
+
+Returns `nothing`.
+"""
 function laswp(A::AbstractMatrix{T}, first::Integer, last::Integer, ipiv::AbstractVector{Int}, incx::Integer) where T
     m, n = size(A)
     k1 = first

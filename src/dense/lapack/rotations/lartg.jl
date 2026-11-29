@@ -3,8 +3,8 @@
 
 Generate a plane rotation (Givens rotation) such that:
 
-    [ c   s ]' * [ f ] = [ r ]
-    [-s   c ]    [ g ]   [ 0 ]
+    [ c         s ] * [ f ] = [ r ]
+    [ -conj(s)  c ]   [ g ]   [ 0 ]
 
 where `c` is real and `s` may be real or complex. The scalar `r` has the
 phase of `f` when `f` is nonzero.

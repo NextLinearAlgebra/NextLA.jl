@@ -107,14 +107,19 @@ function _offdiag_update!(func::Char, side::Char, target::AbstractMatrix, block:
     # before it, converts as it is. The sum accumulates in at least Float32 --
     # gemmEx does this for Float16 -- and is added into target, which is never
     # rounded.
+    # One reduction, max |x|, decides both questions: a NaN or Inf comes out as a non-finite max
+    # (converted as it is), and a finite max gives the scale. Each reduction is a device-to-host
+    # sync, and all(isfinite) followed by quantize's own max took two.
+    amax = isempty(source) ? 0f0 : maximum(x -> abs(float(x)), source)
+    narrow = _scratch(source, T_block, size(source), :offdiag_narrow)
     source_narrow, source_scale =
-        all(isfinite, source) ? quantize(source, T_block) : (T_block.(source), 1f0)
+        isfinite(amax) && !isempty(source) ? _quantize_with_amax!(narrow, source, amax) : (narrow .= source; (narrow, 1f0))
     T_accumulate = sizeof(T_block) < 4 ? Float32 : T_block
     alpha = T_accumulate(sign * Float64(scale) * Float64(source_scale))
     if T_accumulate == T_target
         _side_gemm!(side, alpha, block, source_narrow, one(T_target), target)
     else
-        partial = similar(target, T_accumulate, size(target))
+        partial = _scratch(target, T_accumulate, size(target), :offdiag_partial)
         _side_gemm!(side, alpha, block, source_narrow, zero(T_accumulate), partial)
         target .+= partial
     end
@@ -138,8 +143,8 @@ function _rec_mixed!(func::Char, side::Char, uplo::Char, diag::Char, A::_RecMixe
         block, scale = _leaf_block(A)
         T_block, T_B = eltype(block), eltype(B)
         T_work = promote_type(T_block, T_B)
-        block_work = T_block == T_work ? block : T_work.(block)
-        B_work = T_B == T_work ? B : T_work.(B)
+        block_work = T_block == T_work ? block : _widened(block, T_work, :leaf_A)
+        B_work = T_B == T_work ? B : _widened(B, T_work, :leaf_B)
         unified_rec(func, side, uplo, block_work, size(block_work, 1), B_work, threshold;
                     unitdiag=(diag == 'U'))
         if !isone(scale)
@@ -206,8 +211,10 @@ end
 `'C'`; `uplo` names the triangle of `A` that is read, and must be `A.uplo` for a
 `SymmMixedPrec` or `TriMixedPrec`, which store only that triangle. `diag = 'U'` takes the
 diagonal as ones, and the form without `diag` takes `diag = 'N'`. `A` is a `FullMixedPrec`,
-`SymmMixedPrec` or `TriMixedPrec`; for its transpose pass `trans = 'T'`, not `transpose(A)`.
-Any other `side`, `uplo`, `trans`, `diag` or `func` throws an `ArgumentError`.
+`SymmMixedPrec` or `TriMixedPrec`; for its transpose pass `trans = 'T'`, not `transpose(A)`, which
+throws an `ArgumentError` (a `SymmMixedPrec` is its own transpose, so `transpose(A)` is `A`).
+Any other `side`, `uplo`, `trans`, `diag` or `func` throws an `ArgumentError`, and a `B` whose
+size does not match `A` a `DimensionMismatch`.
 
 # Examples
 ```jldoctest
@@ -227,6 +234,7 @@ function unified_rectrxm!(
         side::Char, uplo::Char, trans::Char, diag::Char, alpha::Number, func::Char,
         A::_RecMixedPrec, B::AbstractMatrix
     )
+    side, uplo, trans, diag, func = uppercase(side), uppercase(uplo), uppercase(trans), uppercase(diag), uppercase(func)   # BLAS takes either case
     side in ('L', 'R') || throw(ArgumentError("side must be 'L' or 'R', got '$side'"))
     uplo in ('L', 'U') || throw(ArgumentError("uplo must be 'L' or 'U', got '$uplo'"))
     trans in ('N', 'T', 'C') || throw(ArgumentError("trans must be 'N', 'T' or 'C', got '$trans'"))
@@ -234,16 +242,23 @@ function unified_rectrxm!(
     func in ('S', 'M') || throw(ArgumentError("func must be 'S' or 'M', got '$func'"))
     A isa FullMixedPrec || uplo == A.uplo ||
         throw(ArgumentError("uplo must be A.uplo, '$(A.uplo)', for a $(nameof(typeof(A))), got '$uplo'"))
+    size(B, side == 'L' ? 1 : 2) == size(A, 1) ||
+        throw(DimensionMismatch("B must have $(size(A, 1)) $(side == 'L' ? "rows" : "columns") for this A, got $(size(B, 1))×$(size(B, 2))"))
     op_A, op_uplo = trans == 'N' ? (A, uplo) : (TransposedMixedPrec(A), uplo == 'L' ? 'U' : 'L')
-    func == 'S' && (B .= alpha .* B)
-    _rec_mixed!(func, side, op_uplo, diag, op_A, B, 256)
-    func == 'M' && (B .= alpha .* B)
+    func == 'S' && !isone(alpha) && (B .= alpha .* B)   # alpha == 1: B is already scaled
+    _with_workspace(() -> _rec_mixed!(func, side, op_uplo, diag, op_A, B, 256))
+    func == 'M' && !isone(alpha) && (B .= alpha .* B)
     return B
 end
 
+# The container is passed with trans = 'T', not as its transpose.
+unified_rectrxm!(side::Char, uplo::Char, trans::Char, diag::Char, alpha::Number, func::Char,
+                 A::TransposedMixedPrec, B::AbstractMatrix) =
+    throw(ArgumentError("unified_rectrxm!: pass the container itself, not its transpose, with trans flipped and uplo = A.uplo"))
+
 function unified_rectrxm!(
         side::Char, uplo::Char, trans::Char, alpha::Number, func::Char,
-        A::_RecMixedPrec, B::AbstractMatrix
+        A::Union{_RecMixedPrec, TransposedMixedPrec}, B::AbstractMatrix
     )
     return unified_rectrxm!(side, uplo, trans, 'N', alpha, func, A, B)
 end

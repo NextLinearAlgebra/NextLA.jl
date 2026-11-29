@@ -24,6 +24,18 @@ _lu_leaf!(A::AbstractMatrix) = (LinearAlgebra.lu!(A, LinearAlgebra.NoPivot()); A
 # unpivoted leaf factorisation. vicki-development's value; not tuned.
 const LU_BLOCK_SIZE = 2048
 
+# A failure found in a trailing block is reported at its place in the whole matrix: the block starts
+# after `offset` rows and columns (LAPACK's INFO counts from the matrix's first column).
+function _with_info_offset(f, offset::Integer)
+    try
+        return f()
+    catch e
+        e isa LinearAlgebra.ZeroPivotException && throw(LinearAlgebra.ZeroPivotException(e.info + offset))
+        e isa LinearAlgebra.PosDefException && throw(LinearAlgebra.PosDefException(e.info + offset))
+        rethrow()
+    end
+end
+
 export lu_recursive!
 
 """
@@ -31,7 +43,7 @@ export lu_recursive!
 
 Recursive unpivoted LU of a square matrix, in place: `A = L * U` with `L` unit lower
 triangular and `U` upper triangular, packed into `A`. The recursion splits `n` at the largest
-power of two below it (at `n ÷ 2` when `n` is one) and factors blocks of at most `block_size`
+power of two below it (at `n ÷ 2` when `n` is a power of two) and factors blocks of at most `block_size`
 rows without pivoting, keeping the bulk of operations in `A`'s precision.
 [`lu_recursive_nopiv!`](@ref) takes a matrix of any shape.
 
@@ -85,7 +97,7 @@ function lu_recursive!(A::AbstractMatrix, block_size::Integer=LU_BLOCK_SIZE)
 
     recgemm!(-one(T), A21, A12, one(T), A22)
 
-    lu_recursive!(A22, block_size)
+    _with_info_offset(() -> lu_recursive!(A22, block_size), n1)
     return A
 end
 
@@ -120,7 +132,7 @@ export lu_recursive_nopiv!
 Recursive unpivoted LU of a matrix of any shape, in place: `A = L * U` with `L`
 unit lower trapezoidal and `U` upper trapezoidal, packed into `A`.
 
-Halves the columns, factors the left panel over the full height, solves for the
+Splits at half the shorter side, factors the left panel over the full height, solves for the
 `U` block to its right and updates the trailing block before recurring into it.
 [`lu_recursive!`](@ref) is the square-only counterpart; prefer it when `A` is
 square, and this when it is not.
@@ -189,7 +201,7 @@ function lu_recursive_nopiv!(A::AbstractMatrix, block_size::Integer=LU_BLOCK_SIZ
 
     # A22 -= L21 * U12, then the same recursion on what is left.
     recgemm!(-one(T), A21, A12, one(T), A22)
-    lu_recursive_nopiv!(A22, block_size)
+    _with_info_offset(() -> lu_recursive_nopiv!(A22, block_size), n1)
 
     return A
 end

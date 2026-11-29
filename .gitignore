@@ -4,8 +4,11 @@
 /Manifest.toml
 /test/Manifest.toml
 /docs/Manifest.toml
+/benchmark/Manifest.toml
 /docs/build/
 /docs/src/citing.md
 /docs/src/dev/contributing.md
 /docs/src/dev/testing.md
+/docs/src/dev/benchmarks.md
 /docs/src/index.md
+/docs/src/assets/assistant-config.js

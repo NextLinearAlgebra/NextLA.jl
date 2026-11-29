@@ -52,6 +52,10 @@ Work by the NextLA authors on algorithms that NextLA implements.
 >
 > Also available as [arXiv:2601.08082](https://arxiv.org/abs/2601.08082)
 
+Poster, WHPC at ISC 2026:
+
+[![Hierarchical Recursive Precision for Accelerating Symmetric Linear Solves on MXUs, poster](docs/src/assets/whpc_isc_poster.png)](docs/src/assets/whpc_isc_poster.pdf)
+
 ```bibtex
 @inproceedings{carrica2026hierarchical,
   title={{Hierarchical Recursive Precision for Accelerating Symmetric Linear Solves on MXUs}},

@@ -125,26 +125,89 @@ end
     end
 end
 
+# The kernels hold one line of B in 1024 elements of local memory: the triangle has k ≤ 1024 rows.
+function _trsm_driver_check(A, k)
+    size(A) == (k, k) || throw(DimensionMismatch("A must be $k×$k for this B, got $(size(A, 1))×$(size(A, 2))"))
+    k <= 1024 || throw(ArgumentError("the TRSM kernels take a triangle of at most 1024 rows, got $k; trsm! and unified_rectrxm! recurse for larger ones"))
+    return nothing
+end
+
+"""
+    LeftLowerTRSM!(A, B, unitdiag=false) -> nothing
+
+Solve `A * X = B` in place for a lower triangular `A` (left side): `B` is
+overwritten with `X`. Only the lower triangle of `A` is read. With
+`unitdiag = true` the diagonal is taken as one and not read.
+
+This is one GPU kernel launch, with no `alpha` and no transpose. `A` must be
+`k×k`, where `k` is the number of rows of `B`; otherwise it throws
+`DimensionMismatch`. `k` may be at most 1024; a larger triangle throws
+`ArgumentError`. Use [`trsm!`](@ref) for larger triangles. Returns `nothing`
+and does not synchronize.
+"""
 function LeftLowerTRSM!(A, B, unitdiag::Bool=false)
     n, m = size(B)
+    _trsm_driver_check(A, n); isempty(B) && return nothing
     backend = get_backend(A)
     lower_left_kernel(backend, (n,))(transpose(A), B, n, Val(unitdiag), ndrange=(n, m))
 end
 
+"""
+    LeftUpperTRSM!(A, B, unitdiag=false) -> nothing
+
+Solve `A * X = B` in place for a upper triangular `A` (left side): `B` is
+overwritten with `X`. Only the upper triangle of `A` is read. With
+`unitdiag = true` the diagonal is taken as one and not read.
+
+This is one GPU kernel launch, with no `alpha` and no transpose. `A` must be
+`k×k`, where `k` is the number of rows of `B`; otherwise it throws
+`DimensionMismatch`. `k` may be at most 1024; a larger triangle throws
+`ArgumentError`. Use [`trsm!`](@ref) for larger triangles. Returns `nothing`
+and does not synchronize.
+"""
 function LeftUpperTRSM!(A, B, unitdiag::Bool=false)
     n, m = size(B)
+    _trsm_driver_check(A, n); isempty(B) && return nothing
     backend = get_backend(A)
     upper_left_kernel(backend, (n,))(A, B, n, Val(unitdiag), ndrange=(n, m))
 end
 
+"""
+    RightLowerTRSM!(A, B, unitdiag=false) -> nothing
+
+Solve `X * A = B` in place for a lower triangular `A` (right side): `B` is
+overwritten with `X`. Only the lower triangle of `A` is read. With
+`unitdiag = true` the diagonal is taken as one and not read.
+
+This is one GPU kernel launch, with no `alpha` and no transpose. `A` must be
+`k×k`, where `k` is the number of columns of `B`; otherwise it throws
+`DimensionMismatch`. `k` may be at most 1024; a larger triangle throws
+`ArgumentError`. Use [`trsm!`](@ref) for larger triangles. Returns `nothing`
+and does not synchronize.
+"""
 function RightLowerTRSM!(A, B, unitdiag::Bool=false)
     n, m = size(B)
+    _trsm_driver_check(A, m); isempty(B) && return nothing
     backend = get_backend(A)
     right_lower_kernel(backend, (m,))(A, B, m, Val(unitdiag), ndrange=(m, n))
 end
 
+"""
+    RightUpperTRSM!(A, B, unitdiag=false) -> nothing
+
+Solve `X * A = B` in place for a upper triangular `A` (right side): `B` is
+overwritten with `X`. Only the upper triangle of `A` is read. With
+`unitdiag = true` the diagonal is taken as one and not read.
+
+This is one GPU kernel launch, with no `alpha` and no transpose. `A` must be
+`k×k`, where `k` is the number of columns of `B`; otherwise it throws
+`DimensionMismatch`. `k` may be at most 1024; a larger triangle throws
+`ArgumentError`. Use [`trsm!`](@ref) for larger triangles. Returns `nothing`
+and does not synchronize.
+"""
 function RightUpperTRSM!(A, B, unitdiag::Bool=false)
     n, m = size(B)
+    _trsm_driver_check(A, m); isempty(B) && return nothing
     backend = get_backend(A)
     right_upper_kernel(backend, (m,))(transpose(A), B, m, Val(unitdiag), ndrange=(m, n))
 end
@@ -152,8 +215,8 @@ end
 """
     trsm(side, uplo, transa, diag, A, B, alpha=1.0) -> B
 
-Solves triangular matrix systems with automatic parameter detection.
-This is a simplified interface for triangular system solving.
+Short form of [`trsm!`](@ref): the arguments are forwarded unchanged, with
+`alpha` last.
 
 # Arguments
 - 'side': 
@@ -171,7 +234,7 @@ This is a simplified interface for triangular system solving.
     - 'U': unit diagonal
 - 'A': triangular matrix
 - 'B': right-hand side matrix (will be overwritten with solution)
-- 'alpha': scalar multiplier (default: 1.0)
+- 'alpha': scalar multiplier (default: `one(eltype(A))`)
 
 # Returns
 - Updated matrix B containing the solution
@@ -184,32 +247,13 @@ julia> n = 1024;
 
 julia> A = complex.(triu(randn(n, n)), triu(randn(n, n))) + n*I; B = complex.(randn(n, 3), randn(n, 3)); B0 = copy(B);
 
-julia> NextLA.trsm('L', 'U', 'N', 'N', A, B);   # B = UpperTriangular(A) \\ B, returns nothing
+julia> NextLA.trsm('L', 'U', 'N', 'N', A, B);   # B = UpperTriangular(A) \\ B
 
 julia> UpperTriangular(A) * B ≈ B0
 true
 ```
 """
-function trsm(side, uplo, transa, diag, A, B, alpha=one(eltype(A)))
-    # Scale B if alpha != 1
-    if alpha != one(eltype(A))
-        B .*= alpha
-    end
-    
-    # Apply the appropriate kernel based on parameters
-    if side == 'L' && uplo == 'L'
-        LeftLowerTRSM!(A, B)
-    elseif side == 'L' && uplo == 'U' 
-        LeftUpperTRSM!(A, B)
-    elseif side == 'R' && uplo == 'L'
-        RightLowerTRSM!(A, B)
-    elseif side == 'R' && uplo == 'U'
-        RightUpperTRSM!(A, B)
-    else
-        error("Unsupported combination of side='$side', uplo='$uplo'")
-    end
-    
-end
+trsm(side, uplo, transa, diag, A, B, alpha=one(eltype(A))) = trsm!(side, uplo, transa, diag, alpha, A, B)
 
 # The BLAS-order entry point. It lives here, beside the kernels, rather than in
 # rectrxm.jl: unified_rectrxm! is the engine (recursion plus vendor fast paths)
@@ -227,8 +271,8 @@ A thin entry point over [`unified_rectrxm!`](@ref) with `func = 'S'`, so it runs
 wherever that does, for real and complex element types. On `CuMatrix` and
 `ROCMatrix` of `Float32`, `Float64`, `ComplexF32` or `ComplexF64` it
 reaches cuBLAS / rocBLAS `trsm!` through that function's extension methods; on
-the CPU, oneAPI, Metal, `Float16` and views it runs the portable recursive
-kernels. `LinearAlgebra.BLAS.trsm!` takes the same arguments but is CPU BLAS only.
+the CPU, oneAPI, Metal and `Float16` it runs the portable recursive kernels.
+CUDA views go to cuBLAS too; AMDGPU views take the portable path. `LinearAlgebra.BLAS.trsm!` takes the same arguments but is CPU BLAS only.
 
 # Examples
 ```jldoctest

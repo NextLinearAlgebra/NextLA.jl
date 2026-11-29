@@ -21,15 +21,17 @@ or C (conjugate transpose).
 - `m2::Int`: Number of rows in second matrix block A2
 - `n2::Int`: Number of columns in second matrix block A2
 - `k::Int`: Number of elementary reflectors
-- `l::Int`: Order of the triangular factor in T
+- `l::Int`: Size of the triangular part of V: its last `l` rows (storev = 'C') or columns
+  (storev = 'R') are triangular. Use 0 when V is a full rectangle, as from `tsqrt!`.
+  Must satisfy 0 ≤ l ≤ k.
 - `A1::Matrix`: First m1×n1 matrix block to be transformed (modified in-place)
 - `A2::Matrix`: Second m2×n2 matrix block to be transformed (modified in-place)
 - `V::Matrix`: Matrix containing elementary reflectors in compact form
 - `T::Matrix`: Upper triangular factor matrix
-- `work::Vector`: Workspace array
+- `work::Matrix`: Workspace matrix, at least k×n2 (side = 'L') or m2×k (side = 'R')
 
 # Returns
-- `Int`: Status code (0 for success, negative for invalid arguments)
+- `nothing`. There is no status code: bad input throws `ArgumentError`.
 
 # Algorithm
 The function uses the compact WY representation where H = I - V·T·V^H, performing efficient
@@ -207,10 +209,16 @@ function parfb!(side::Char, trans::Char, direct::Char, storev::Char, m1::Integer
 end
 
 """
-    parfb(side, trans, direct, storev, A1, A2, V, T) -> (A1, A2)
+    parfb!(side, trans, direct, storev, A1, A2, V, T)
 
 Applies a block reflector or its transpose to a pair of matrices A1 and A2.
-This is a simplified interface that automatically computes required parameters.
+This is a simplified interface that takes `k = size(T, 1)` and `l = size(V, 2)`,
+allocates the workspace and calls the long form.
+
+Because it sets `l = size(V, 2)`, it treats V as triangular (as from `ttqrt!`).
+It gives wrong results when V is a full rectangle, as from `tsqrt!`. For that case
+call the long form `parfb!(side, trans, direct, storev, m1, n1, m2, n2, k, l, A1, A2, V, T, work)`
+with `l = 0`.
 
 # Arguments
 - `side::Char`: Determines the side of multiplication ('L' for left, 'R' for right)
@@ -223,7 +231,7 @@ This is a simplified interface that automatically computes required parameters.
 - `T::Matrix`: Upper triangular matrix of the block reflector
 
 # Returns
-- Updated A1 and A2 matrices
+- `nothing`. `A1` and `A2` are updated in place.
 
 # Examples
 ```jldoctest

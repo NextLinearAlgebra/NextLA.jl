@@ -71,6 +71,23 @@ function _gemm_dispatch!(alpha, A::AbstractMatrix, B::AbstractMatrix, beta, C::A
     end
 end
 
+"""
+    recgemm!(alpha, A::AbstractMatrix, B::AbstractMatrix, beta, C::AbstractMatrix) -> C
+
+Compute `C := alpha * A * B + beta * C` in place, for dense matrices. This
+method does not recurse: it makes one GEMM call, chosen by element type.
+
+- Same-type `Float32`, `Float64`, `ComplexF32` or `ComplexF64`: [`gemm!`](@ref).
+- `Float16` `A` and `B` into a `Float16` or `Float32` `C`: [`gemmEx!`](@ref)
+  with a `Float32` sum.
+- Other mixes: when `C` is at least as wide as `A` and `B`, the operands are
+  widened to `eltype(C)` and passed to `gemm!`. Otherwise `gemmEx!` sums in at
+  least `Float32` and rounds once on store. On a GPU, when `C` is narrower
+  than `A` and `B`, they are first rounded to `eltype(C)`.
+
+No transpose is applied. Sizes that do not fit throw `DimensionMismatch`. The
+method for a mixed-precision `C` is documented separately.
+"""
 function recgemm!(alpha, A::AbstractMatrix, B::AbstractMatrix, beta, C::AbstractMatrix)
     _gemm_dispatch!(alpha, A, B, beta, C)
 end

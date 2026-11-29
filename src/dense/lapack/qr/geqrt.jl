@@ -68,18 +68,18 @@ function geqrt!(m::Integer, n::Integer, ib::Integer, A::AbstractMatrix{T}, T_mat
 end
 
 """
-    geqrt!(A, ib) -> (A, T, tau)
+    geqrt!(A, T)
     
 Helper function for blocked QR factorization. Computes A = Q*R where Q is orthogonal and R is upper triangular.
 
 # Arguments
 - `A`: Input matrix (m × n), modified in place to contain R in upper triangle and Q factors below
-- `ib`: Block size for the factorization
+- `T`: Output matrix (ib × n) for the block reflector factors, filled in place.
+  The block size is `ib = size(T, 1)`.
 
 # Returns
-- Modified `A` matrix containing Q and R factors  
-- `T`: Upper triangular block reflector matrix (ib × n)
-- `tau`: Vector of scalar factors for elementary reflectors (length n)
+- `nothing`. The results are in `A` and `T`. The scalar factors `tau` are
+  computed in a temporary vector and not returned.
 
 # Examples
 ```jldoctest

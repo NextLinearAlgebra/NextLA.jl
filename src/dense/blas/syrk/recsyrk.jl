@@ -142,8 +142,8 @@ function _recsyrk_impl!(
 
     if parallel
         @sync begin
-            Threads.@spawn _recsyrk_impl!(alpha, A1, beta, C11, threshold, uplo, parallel=false)
-            Threads.@spawn _recsyrk_impl!(alpha, A2, beta, C22, threshold, uplo, parallel=false)
+            @async _recsyrk_impl!(alpha, A1, beta, C11, threshold, uplo, parallel=false)
+            @async _recsyrk_impl!(alpha, A2, beta, C22, threshold, uplo, parallel=false)
         end
     else
         _recsyrk_impl!(alpha, A1, beta, C11, threshold, uplo, parallel=false)
@@ -178,7 +178,10 @@ function recsyrk!(
     uplo::Char='L'
 )
     uplo in ('L', 'U') || throw(ArgumentError("uplo must be 'L' or 'U', got '$uplo'"))
+    isempty(C) && (size(A, 1) == size(C, 1) == size(C, 2) ||
+        throw(DimensionMismatch("recsyrk!: A has $(size(A, 1)) rows, C is $(size(C, 1))×$(size(C, 2))")); return C)   # n = 0: nothing to update
     # Spawn when the first half has the work, the rule the mixed-precision SYRK uses.
     should_parallelize = _rec_split(size(C, 1)) > RECSYRK_PARALLEL_THRESHOLD
     _recsyrk_impl!(alpha, A, beta, C, threshold, uplo, parallel=should_parallelize)
+    return C
 end

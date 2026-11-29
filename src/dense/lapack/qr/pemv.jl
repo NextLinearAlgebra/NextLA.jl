@@ -7,7 +7,13 @@ This function implements efficient matrix-vector multiplication for structured p
 commonly used in block QR factorization algorithms. It performs operations of the form:
 Y := alpha * op(A) * X + beta * Y
 
-where op(A) can be A, A^T, or A^H depending on the trans parameter.
+where op(A) can be A, A^T, or A^H depending on the trans parameter, and A is a
+pentagonal panel: for storev = 'C' its last `l` rows are upper triangular, and for
+storev = 'R' its last `l` columns are lower triangular. Entries outside the
+triangle in that part are not read.
+
+Only storev = 'C' with trans = 'T' or 'C', and storev = 'R' with trans = 'N', are
+accepted. Other combinations throw `ArgumentError`.
 
 # Arguments
 - `trans::Char`: Transpose operation ('N' for none, 'T' for transpose, 'C' for conjugate transpose)
@@ -23,7 +29,8 @@ where op(A) can be A, A^T, or A^H depending on the trans parameter.
 - `work::Vector`: Workspace array for intermediate computations
 
 # Returns
-- `Int`: Status code (0 for success, negative for invalid arguments)
+- No status code; the result is in `Y`, and the return value is not meaningful.
+  Bad input throws `ArgumentError`.
 
 # Algorithm
 The function uses block-structured algorithms that partition the matrix and vectors
@@ -195,22 +202,23 @@ function pemv!(trans::Char, storev::Char, m::Integer, n::Integer, l::Integer, al
 end
 
 """
-    pemv(trans, storev, A, X, Y, alpha=1.0, beta=0.0) -> Y
+    pemv!(trans, storev, alpha, A, x, beta, y)
 
 Performs panel matrix-vector multiplication with automatic workspace allocation.
-This is a simplified interface that automatically computes required parameters.
+This is a simplified interface that takes `m, n = size(A)` and `l = min(m, n)`,
+allocates the workspace and calls the long form.
 
 # Arguments
 - `trans::Char`: Transpose operation ('N' for none, 'T' for transpose, 'C' for conjugate transpose)
 - `storev::Char`: Storage format for vectors ('C' for columnwise, 'R' for rowwise)
+- `alpha`: Scalar multiplier for op(A)*x (required; no default)
 - `A::Matrix`: Matrix for multiplication
-- `X::Vector`: Input vector
-- `Y::Vector`: Output vector (modified in-place)
-- `alpha`: Scalar multiplier for A*X (default: 1.0)
-- `beta`: Scalar multiplier for Y (default: 0.0)
+- `x::Vector`: Input vector
+- `beta`: Scalar multiplier for y (required; no default)
+- `y::Vector`: Output vector (modified in-place)
 
 # Returns
-- Updated vector Y
+- The result is in `y`; the return value is not meaningful.
 
 # Examples
 ```jldoctest

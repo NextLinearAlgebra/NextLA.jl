@@ -15,6 +15,23 @@ end
 function _quantize_mixedprec_block(B::AbstractMatrix, ::Type{T}) where {T<:AbstractFloat}
     blockamax = maximum(x -> abs(float(x)), B)
     isfinite(blockamax) || throw(ArgumentError("input matrix must be finite"))
+    return _quantize_with_amax(B, T, blockamax)
+end
+
+# The same, writing into dest (a matrix of the narrow type, B's size) instead of a new array.
+function _quantize_with_amax!(dest::AbstractMatrix{T}, B::AbstractMatrix, blockamax) where {T<:AbstractFloat}
+    limit = convert(typeof(blockamax), floatmax(T))
+    blockamax > limit || (dest .= B; return (dest, 1f0))
+    scale = Float32(blockamax / limit)
+    scale * limit < blockamax && (scale = nextfloat(scale))
+    isfinite(scale) ||
+        throw(ArgumentError("A block of the input matrix has values too large for $T storage with a Float32 scale"))
+    dest .= B ./ convert(typeof(blockamax), scale)
+    return (dest, scale)
+end
+
+# The rest of _quantize_mixedprec_block, for a caller that already has the block's finite max |x|.
+function _quantize_with_amax(B::AbstractMatrix, ::Type{T}, blockamax) where {T<:AbstractFloat}
     limit = convert(typeof(blockamax), floatmax(T))
     blockamax > limit || return (T.(B), 1f0)
     scale = Float32(blockamax / limit)
@@ -32,14 +49,14 @@ function _requantize_mixedprec_offdiag_block!(block::AbstractMatrix{T}, W::Abstr
     newscale = Float32(scale * growth)
     newscale < scale * growth && (newscale = nextfloat(newscale))
     isfinite(newscale) ||
-        throw(ArgumentError("an update took a block of the input matrix past what $T storage with a Float32 scale can hold"))
+        throw(ArgumentError("an update or solve took an off-diagonal block past what $T storage with a Float32 scale can hold"))
     block .= W ./ R(Float64(newscale) / scale)
     return newscale
 end
 
 function _update_mixedprec_offdiag_block!(update!, block::AbstractMatrix{T}, scale::Float32) where {T<:AbstractFloat}
     floatmax(T) < floatmax(Float32) || (update!(block); return scale)
-    P = similar(block, Float32, size(block))
+    P = _scratch(block, Float32, size(block), :offdiag_update)
     P .= block
     update!(P)
     return _requantize_mixedprec_offdiag_block!(block, P, scale)
@@ -47,7 +64,7 @@ end
 
 function _solve_mixedprec_offdiag_block!(solve!, block::AbstractMatrix{T}, scale::Float32, ::Type{T_Base}) where {T<:AbstractFloat, T_Base<:AbstractFloat}
     T == T_Base && (solve!(block); return scale)
-    W = similar(block, T_Base, size(block))
+    W = _scratch(block, T_Base, size(block), :offdiag_solve)
     W .= block
     solve!(W)
     return _requantize_mixedprec_offdiag_block!(block, W, scale)

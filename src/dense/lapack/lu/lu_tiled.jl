@@ -144,12 +144,16 @@ diagonal) and `U` are packed into `A`, and `p` is the row permutation as a vecto
 rows. As LAPACK's getrf, `info` is 0 or the first `k` with a zero `U[k, k]`, and nothing is
 thrown. The tile `n` must divide both dimensions and be at most 32.
 
+It never pivots across tiles, so it is not stable on general matrices: about 1 random matrix in
+1000 hits a tiny or zero pivot, giving a wrong result or `info > 0` with no warning. Use it for
+diagonally dominant matrices, or ones that need only in-tile pivoting.
+
 # Examples
 GPU only (it throws `ArgumentError` on the CPU backend), so this example is not run as a doctest:
 ```julia
 julia> using NextLA, CUDA, LinearAlgebra
 
-julia> A = rand(1024, 1024);
+julia> A = rand(1024, 1024) + 1024I;   # diagonally dominant
 
 julia> F, p, info = tile_lu_factor!(CuArray(A), 32);
 

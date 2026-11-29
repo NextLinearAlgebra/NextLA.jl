@@ -16,6 +16,7 @@ function NextLA.gemm_batched!(transA::Char,
                               B::AbstractVector{<:oneAPI.oneArray{<:Any,2}},
                               beta,
                               C::AbstractVector{<:oneAPI.oneArray{<:Any,2}})
+    transA, transB = uppercase(transA), uppercase(transB)   # BLAS takes either case
     NextLA._check_batch_lengths(A, B, C)
     oneMKL.gemm_batched!(transA, transB, alpha, A, B, beta, C)
     return C
@@ -28,6 +29,7 @@ function NextLA.gemm_batched!(transA::Char,
                               B::oneAPI.oneStridedArray{<:Any,3},
                               beta,
                               C::oneAPI.oneStridedArray{<:Any,3})
+    transA, transB = uppercase(transA), uppercase(transB)   # BLAS takes either case
     # Every other backend validates the batch shape before handing it to the
     # vendor; this one did not, so a mismatched batch reached oneMKL as an
     # opaque failure instead of a DimensionMismatch naming the sizes.
@@ -44,6 +46,7 @@ function NextLA.gemmEx_batched!(transA::Char,
                                 beta,
                                 C::AbstractVector{<:oneAPI.oneArray{<:Any, 2}};
                                 compute_type::Type = NextLA.default_compute_type(alpha, A, B, beta, C))
+    transA, transB = uppercase(transA), uppercase(transB)   # BLAS takes either case
     r = NextLA._try_same_type_batched!(transA, transB, alpha, A, B, beta, C, compute_type)
     r === nothing || return r
     throw(ArgumentError("NextLA.gemmEx_batched! mixed-type batched GEMM is not supported on oneAPI"))
@@ -57,6 +60,7 @@ function NextLA.gemmEx_batched!(transA::Char,
                                 beta,
                                 C::oneAPI.oneStridedArray{<:Any, 3};
                                 compute_type::Type = NextLA.default_compute_type(alpha, A, B, beta, C))
+    transA, transB = uppercase(transA), uppercase(transB)   # BLAS takes either case
     r = NextLA._try_same_type_batched!(transA, transB, alpha, A, B, beta, C, compute_type)
     r === nothing || return r
     throw(ArgumentError("NextLA.gemmEx_batched! mixed-type batched GEMM is not supported on oneAPI"))
@@ -73,6 +77,7 @@ function NextLA.gemm_batched!(transA::Char,
                               Cptrs::oneAPI.oneArray,
                               Cref::AbstractMatrix,
                               batch_count::Integer)
+    transA, transB = uppercase(transA), uppercase(transB)   # BLAS takes either case
     throw(ArgumentError("NextLA.gemm_batched! pointer-batched GEMM is not supported on oneAPI"))
 end
 
@@ -88,5 +93,6 @@ function NextLA.gemmEx_batched!(transA::Char,
                                 Cref::AbstractMatrix,
                                 batch_count::Integer;
                                 compute_type::Type = NextLA.default_compute_type(alpha, Aref, Bref, beta, Cref))
+    transA, transB = uppercase(transA), uppercase(transB)   # BLAS takes either case
     throw(ArgumentError("NextLA.gemmEx_batched! pointer-batched mixed-type GEMM is not supported on oneAPI"))
 end

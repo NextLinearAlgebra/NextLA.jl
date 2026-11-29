@@ -1,35 +1,17 @@
-# Helpers shared by the mixed-precision tests, test/mxp/**.
-#
-# Error bounds. Every accuracy check uses the unit roundoff u = eps(T)/2 of the
-# precision the result depends on (Higham, Accuracy and Stability of Numerical
-# Algorithms, 2nd ed., 2002, §2.1), instead of a fixed number:
-#   - storing a value in T changes it by at most u(T) relative (§2.1, round to
-#     nearest, normal range); mxp_storage_ok checks that element by element;
-#   - an operation over n terms in precision T is checked against
-#     MXP_LAMBDA * sqrt(n) * u(T), the probabilistic bound of Higham and Mary,
-#     "A new approach to probabilistic rounding error analysis", SIAM J. Sci.
-#     Comput. 41(5), 2019, A2815-A2835, instead of the worst case n * u(T), which
-#     is far from what is observed and would hide errors of a wrong precision.
-#   - a solve or factorization is checked by its normwise backward error
-#     (§7.1, Rigal and Gaches; §9.3 for LU, §10.1 for Cholesky), which does not
-#     depend on the condition number.
-# With Float32 data, a block rounded to Float16 by mistake gives an error near
-# u(Float16) = 4.9e-4, far above the Float32 bound, so these checks see it.
+# Helpers shared by the mixed-precision tests (test/mxp/**); error bounds in records/mxp-error-bounds.md.
 
 using NextLA.MixedPrecision
+include(joinpath(@__DIR__, "matrices.jl"))   # spd, diagdom, randsvd, graded
 
-# The backends the tests run on: every available one, or the ones given with the
-# runner flag --backends (see test/gpu_backends.jl).
+# Backends: every available one, or those given with --backends.
 const MXP_BACKENDS = available_backends()
 @info "Mixed-precision test backends" backends=first.(MXP_BACKENDS)
-
-# The containers support Float8_E5M2 through an optional package that is not a
-# test dependency, so the storage types tested here are these.
-const MXP_NARROW = (Float16, NextLA.BFloat16)
 
 const MXP_LAMBDA = 8
 
 mxp_u(::Type{T}) where {T} = Float64(eps(T)) / 2
+# Largest absolute error of storing a value below the normal range of T (Higham 2002, §2.1).
+mxp_eta(::Type{T}) where {T} = mxp_u(T) * Float64(floatmin(T))
 
 """
     mxp_tol(T, n)
@@ -44,9 +26,7 @@ mxp_narrowest(precisions) = argmax(mxp_u, precisions)
 
 mxp_relerr(X, ref) = norm(Float64.(Array(X)) - ref) / norm(ref)
 
-# ---------------------------------------------------------------------------
 # Storage: the precision each element of a container is stored in.
-# ---------------------------------------------------------------------------
 
 """
     mxp_eltype_map(M) -> Matrix{DataType}
@@ -89,37 +69,71 @@ function _mxp_map!(E, M::TiledTriMixedPrec{TD, TO}) where {TD, TO}
 end
 
 """
-    mxp_storage_ok(R, A, E)
+    mxp_expected_type_map(n, P) -> Matrix{DataType}
 
-Whether every element of the reconstruction `R` is within one rounding of `A` in
-its storage type `E[i, j]`. A conversion from Float64 to a type narrower than
-Float32 may round twice, through Float32 (BFloat16s.jl converts that way), so
-those elements are allowed u(T) + u(Float32).
+Expected storage type of each element of an n×n Full/Symm/TriMixedPrec with
+precisions `P`, from `n` and `P` alone (the FullMixedPrec docstring rule), not from
+the container.
 """
-function mxp_storage_ok(R, A, E)
-    bound(T) = sizeof(T) < 4 ? mxp_u(T) + mxp_u(Float32) : mxp_u(T)
-    return all(abs(Float64(R[i]) - Float64(A[i])) <= bound(E[i]) * abs(Float64(A[i])) for i in eachindex(A))
+function mxp_expected_type_map(n::Integer, P)
+    E = Matrix{DataType}(undef, n, n)
+    _mxp_expected!(E, P)
+    return E
 end
 
-# ---------------------------------------------------------------------------
-# Matrices. Entries of rand() + 0.5 stay out of the Float16 subnormal range, so
-# the storage bound above holds; diagonal dominance keeps LU without pivoting
-# and the solves well conditioned (Higham 2002, §9.5).
-# ---------------------------------------------------------------------------
+function _mxp_expected!(E, P)
+    n = size(E, 1)
+    (length(P) == 1 || n == 1) && return fill!(E, P[end])
+    mid = ispow2(n) ? n ÷ 2 : prevpow(2, n)
+    _mxp_expected!(view(E, 1:mid, 1:mid), P[2:end])
+    _mxp_expected!(view(E, mid+1:n, mid+1:n), P[2:end])
+    fill!(view(E, mid+1:n, 1:mid), P[1])
+    fill!(view(E, 1:mid, mid+1:n), P[1])
+    return E
+end
 
-mxp_rand(T, m, n) = rand(T, m, n) .+ T(0.5)
-# R * R' from BLAS need not be exactly symmetric; (S + S')/2 is, so the stored
-# triangle and its mirror are the same matrix.
-mxp_spd(T, n) = (R = mxp_rand(T, n, n); S = R * R' + T(n) * I; (S + S') / 2)
-mxp_diagdom(T, n) = mxp_rand(T, n, n) + T(2n) * I
+"""
+    mxp_tile_sizes(n, threshold) -> Vector{Int}
+
+The diagonal tile sizes of a TiledTriMixedPrec: TriMixedPrec's split, stopped at `threshold` rows.
+"""
+mxp_tile_sizes(n, t) = n <= t ? [n] : (mid = ispow2(n) ? n ÷ 2 : prevpow(2, n); [mxp_tile_sizes(mid, t); mxp_tile_sizes(n - mid, t)])
+
+"""
+    mxp_expected_tile_map(n, threshold, P) -> Matrix{DataType}
+
+Expected storage type of each element of a TiledTriMixedPrec, from n, threshold and P alone:
+`P[end]` on the diagonal tiles, `P[1]` elsewhere.
+"""
+function mxp_expected_tile_map(n, t, P)
+    E = fill(P[1], n, n)
+    o = cumsum([1; mxp_tile_sizes(n, t)])
+    for k in 1:length(o)-1
+        E[o[k]:o[k+1]-1, o[k]:o[k+1]-1] .= P[end]
+    end
+    return E
+end
+
+"""
+    mxp_storage_ok(R, A, E)
+
+Whether each element of `R` is within one rounding of `A` in its storage type
+`E[i, j]`: u relative, plus mxp_eta below the normal range.
+"""
+function mxp_storage_ok(R, A, E)
+    return all(abs(Float64(R[i]) - Float64(A[i])) <= mxp_u(E[i]) * abs(Float64(A[i])) + mxp_eta(E[i])
+               for i in eachindex(A))
+end
+
+# Matrices (entries uniform in [0, 1) in magnitude, with random signs).
+
+mxp_rand(T, m, n) = rand(T, m, n) .* rand((-1, 1), m, n)
+mxp_spd(T, n) = spd(T, n)
+mxp_diagdom(T, n) = diagdom(T, n)
 mxp_tri(uplo, X) = uplo == 'L' ? tril(X) : triu(X)
 mxp_trimat(T, n, uplo) = mxp_tri(uplo, mxp_rand(T, n, n)) + T(n) * I
 
-# ---------------------------------------------------------------------------
-# Backward errors (Higham 2002): of a triangular solve op(A) X = B or X op(A) = B,
-# ‖B - op(A) X‖ / (‖A‖ ‖X‖ + ‖B‖) (Rigal and Gaches, Thm 7.1); of LU, ‖A - LU‖/‖A‖;
-# of Cholesky, ‖A - LLᵀ‖/‖A‖. All in Float64, on the host.
-# ---------------------------------------------------------------------------
+# Backward errors in Float64 on the host: solve, LU, Cholesky.
 
 function mxp_trsm_backward_error(side, uplo, trans, diag, A, X, B)
     Ad = Float64.(Array(A))
@@ -153,18 +167,12 @@ end
 """
 mxp_on(AT, A) = AT === Array ? A : AT(A)
 
-# ---------------------------------------------------------------------------
-# GPU. The Symm/Tri/Tiled constructors, adaptive_precisions and the
-# reconstruct_matrix of Symm/Tri are tested on the device on every Julia version
-# (fixes F5 and F3: tril!(copy(view)) instead of tril(view), and the triangle
-# test inside the reconstruct broadcast).
-# ---------------------------------------------------------------------------
+# GPU: a host copy of a device container.
 
 """
     mxp_host(M)
 
-A copy of the container `M` with every block moved to the host, to check a result
-computed on a device against the same container read on the CPU.
+A copy of the container `M` with every block on the host.
 """
 _mxp_host(x) = x === nothing ? nothing : x isa MixedPrecision.AbstractMixedPrec ? mxp_host(x) : Array(x)
 mxp_host(M::FullMixedPrec{T}) where {T} =

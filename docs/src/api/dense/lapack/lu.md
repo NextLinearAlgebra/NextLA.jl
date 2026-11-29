@@ -6,12 +6,12 @@ CurrentModule = NextLA
 
 | Routine                                | Pivoting  | Notes                                            |
 |:---------------------------------------|:----------|:-------------------------------------------------|
-| `LinearAlgebra.lu!(::NextLAMatrix)`    | partial or complete | Julia implementation of LAPACK `getrf`  |
+| `LinearAlgebra.lu!(::NextLAMatrix)`    | partial (default), complete, row-nonzero or none | `getrf2!` for the default; NextLA's generic loop for the others |
 | [`getrf2!`](@ref)                      | partial   | recursive LAPACK `getrf2`                        |
 | [`lu_recursive!`](@ref)                | none      | recursive, square matrices                       |
 | [`lu_recursive_nopiv!`](@ref)          | none      | recursive, any shape                             |
-| [`lu_base!`](@ref)                     | none      | single-workgroup kernel for one block            |
-| [`tile_lu_factor!`](@ref)              | none      | tiled driver over `lu_base!`                     |
+| [`lu_base!`](@ref)                      | partial   | single-workgroup kernel for one block            |
+| [`tile_lu_factor!`](@ref)              | partial, within each tile | tiled driver over `lu_base!`                     |
 
 !!! warning
     The unpivoted routines require a matrix that needs no pivoting, e.g. a diagonally dominant
@@ -74,7 +74,8 @@ _, _, info = getrf2!(F, ipiv, 0)
 
 x = copy(b)
 laswp(x, 1, n, ipiv, 1)                  # x := P * b
-x = UpperTriangular(F) \ (UnitLowerTriangular(F) \ x)
+trsm!('L', 'L', 'N', 'U', 1.0, F, x)     # solve L y = P b (unit diagonal)
+trsm!('L', 'U', 'N', 'N', 1.0, F, x)     # solve U x = y
 info == 0 && A * x ≈ b
 
 # output
@@ -110,8 +111,10 @@ n = 4096
 A = rand(n, n) + n * I            # diagonally dominant: no pivoting needed
 F = lu_recursive!(copy(A), 512)
 
-b = rand(n)
-x = UpperTriangular(F) \ (UnitLowerTriangular(F) \ b)
+b = rand(n, 1)
+x = copy(b)
+trsm!('L', 'L', 'N', 'U', 1.0, F, x)   # solve L y = b (unit diagonal)
+trsm!('L', 'U', 'N', 'N', 1.0, F, x)   # solve U x = y
 A * x ≈ b
 
 # output

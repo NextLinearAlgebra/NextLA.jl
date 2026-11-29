@@ -6,8 +6,8 @@ CurrentModule = NextLA
 
 Julia versions of the LAPACK and PLASMA kernels used by tiled QR factorizations. Most routines
 come in two forms: a low-level one with explicit sizes and workspace that mirrors the LAPACK
-signature, and a convenience one that infers them. These routines are not exported; call them as
-`NextLA.geqrt!`, etc.
+signature, and a convenience one that infers them. These routines are not exported, except `parfb!`
+and `pemv!`; call the others as `NextLA.geqrt!`, etc.
 
 | Kernel                     | Purpose                                                            |
 |:---------------------------|:-------------------------------------------------------------------|
@@ -68,8 +68,9 @@ NextLA.geqrt!(F, T)                  # R in triu(F), reflectors below it
 
 c = reshape(copy(b), m, 1)
 NextLA.unmqr!('L', 'C', F, T, c)     # c := Qᴴ * b
-x = UpperTriangular(F[1:n, :]) \ c[1:n]
-x ≈ A \ b
+x = c[1:n, :]
+trsm!('L', 'U', 'N', 'N', 1.0, F[1:n, :], x)   # solve R x = Qᴴ b
+norm(A' * (A * x - b)) / norm(A' * b) < 1e-10  # least-squares condition
 
 # output
 

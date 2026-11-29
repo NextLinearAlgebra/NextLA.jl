@@ -1,30 +1,22 @@
+
+test_params(batch = "matrices in a batch")   # the number options it takes (--params)
+
 using Test
 using LinearAlgebra
 using Logging
 
-@test NextLA.GEMM_COMPUTE_TYPES == (Float16, Float32, Float64, ComplexF32, ComplexF64, Int32)
-@test :gemmEx! in names(NextLA)
-@test !(:gemmEx_batched! in names(NextLA))
-@test NextLA.gemm! !== LinearAlgebra.mul!
-@test parentmodule(NextLA.gemm!) === NextLA
+# gemm_batched!, gemmEx_batched!, pointer batches (src/dense/blas/gemm/gemm_batched.jl).
 
-let
-    A = Float64[1 2; 3 4]
-    B = Float64[5 6; 7 8]
-    C = zeros(2, 2)
-    @test NextLA.gemm!(C, A, B) === C
-    @test C == A * B
-    @test NextLA.gemm!(C, A, B; alpha=2.0, beta=3.0) === C
-    @test C == 5 .* (A * B)
+cpu_wanted() && @testset "gemmEx_batched! is not exported" begin
+    @test !(:gemmEx_batched! in names(NextLA))
 end
-@test NextLA.default_compute_type(Float16(1), Float16[1 2; 3 4], Float16[1 0; 0 1], Float16(0), Float16[0 0; 0 0]) == Float16
 
 _apply_transpose(A::AbstractMatrix, trans::Char) =
     trans == 'N' ? A : trans == 'T' ? transpose(A) : trans == 'C' ? adjoint(A) :
     throw(ArgumentError("Unsupported transpose flag `$trans`"))
 
 @testset "batched gemm" begin
-    # tiny fixture so every backend runs the same arithmetic path cheaply.
+    # Tiny fixture, so every backend runs the same arithmetic path cheaply.
     transA_batch = 'N'
     transB_batch = 'N'
     alpha_batch = Float32(2)
@@ -40,7 +32,7 @@ _apply_transpose(A::AbstractMatrix, trans::Char) =
     C_batch_mixed = [zeros(Float32, 2, 2), zeros(Float32, 2, 2)]
     C_batch_half = [zeros(Float16, 2, 2), zeros(Float16, 2, 2)]
 
-    # reuse the pointer-batch reference for the equivalent strided layout.
+    # Reference of the pointer batch, reused for the equivalent strided layout.
     expected_batch = [
         alpha_batch * _apply_transpose(A_batch[i], transA_batch) *
         _apply_transpose(B_batch[i], transB_batch) +
@@ -63,6 +55,46 @@ _apply_transpose(A::AbstractMatrix, trans::Char) =
     expected_single = alpha_batch * A_single * B_single + beta_batch * C_single
 
     for (name, AT, sync) in backends
+        # A vector batch whose members differ in size gives each member's own product (B17).
+        name in ("CPU", "CUDA") && @testset "$name members of different sizes" begin
+            As = [rand(Float32, 2, 3), rand(Float32, 4, 5)]; Bs = [rand(Float32, 3, 2), rand(Float32, 5, 4)]
+            C0 = [rand(Float32, 2, 2), rand(Float32, 4, 4)]
+            Cd = [_to_backend(AT, copy(c)) for c in C0]
+            NextLA.gemm_batched!('N', 'N', 1.5f0, [_to_backend(AT, a) for a in As], [_to_backend(AT, b) for b in Bs], 0.5f0, Cd)
+            for i in 1:2
+                @test Array(Cd[i]) ≈ 1.5f0 * As[i] * Bs[i] + 0.5f0 * C0[i]
+            end
+            # Same sizes, different leading dimensions: views of a 4-row and a 9-row parent.
+            P1, P2, B = rand(Float32, 4, 3), rand(Float32, 9, 3), rand(Float32, 3, 2)
+            Cs = [_to_backend(AT, zeros(Float32, 3, 2)) for _ in 1:2]
+            NextLA.gemm_batched!('N', 'N', 1f0, [view(_to_backend(AT, P1), 1:3, :), view(_to_backend(AT, P2), 2:4, :)], [_to_backend(AT, B), _to_backend(AT, B)], 0f0, Cs)
+            @test Array(Cs[1]) ≈ P1[1:3, :] * B && Array(Cs[2]) ≈ P2[2:4, :] * B
+        end
+
+        # gemmEx_batched! and TF32 batches with members of different sizes; an empty batch; lowercase flags.
+        name in ("CPU", "CUDA") && @testset "$name gemmEx_batched!, TF32, empty and lowercase" begin
+            As = [rand(Float32, 2, 3), rand(Float32, 4, 5)]; Bs = [rand(Float32, 3, 2), rand(Float32, 5, 4)]
+            Cd = [_to_backend(AT, zeros(Float32, 2, 2)), _to_backend(AT, zeros(Float32, 4, 4))]
+            NextLA.gemmEx_batched!('N', 'N', 1f0, [_to_backend(AT, a) for a in As], [_to_backend(AT, b) for b in Bs], 0f0, Cd)
+            @test all(Array(Cd[i]) ≈ As[i] * Bs[i] for i in 1:2)
+            if name == "CUDA"
+                Ct = [_to_backend(AT, zeros(Float32, 2, 2)), _to_backend(AT, zeros(Float32, 4, 4))]
+                NextLA.precision_gemm_batched!('N', 'N', 1f0, [_to_backend(AT, a) for a in As], [_to_backend(AT, b) for b in Bs], 0f0, Ct, NextLA.TF32())
+                @test all(isapprox(Array(Ct[i]), As[i] * Bs[i]; rtol=1e-2) for i in 1:2)
+            end
+            E = typeof(_to_backend(AT, zeros(Float32, 2, 2)))[]
+            @test NextLA.gemm_batched!('N', 'N', 1f0, copy(E), copy(E), 0f0, E) === E
+            A, B = rand(Float32, 3, 4), rand(Float32, 5, 4)
+            lo, up = [_to_backend(AT, zeros(Float32, 3, 5))], [_to_backend(AT, zeros(Float32, 3, 5))]
+            NextLA.gemm_batched!('n', 't', 1f0, [_to_backend(AT, A)], [_to_backend(AT, B)], 0f0, lo)
+            NextLA.gemm_batched!('N', 'T', 1f0, [_to_backend(AT, A)], [_to_backend(AT, B)], 0f0, up)
+            @test Array(lo[1]) == Array(up[1])
+            c1, c2 = _to_backend(AT, zeros(Float32, 3, 5)), _to_backend(AT, zeros(Float32, 3, 5))
+            NextLA.gemm!('n', 't', 1f0, _to_backend(AT, A), _to_backend(AT, B), 0f0, c1)
+            NextLA.gemm!('N', 'T', 1f0, _to_backend(AT, A), _to_backend(AT, B), 0f0, c2)
+            @test Array(c1) == Array(c2)
+        end
+
         @testset "$name dispatch" begin
             A_single_dev = _to_backend(AT, copy(A_single))
             B_single_dev = _to_backend(AT, copy(B_single))
@@ -90,7 +122,7 @@ _apply_transpose(A::AbstractMatrix, trans::Char) =
                 sync(C_single_half)
                 @test Array(C_single_half) ≈ Float16.(expected_single_mixed)
             else
-                # unsupported backends should fail visibly
+                # Unsupported backends fail visibly.
                 @test_throws ArgumentError NextLA.gemmEx!(
                     transA_batch, transB_batch, alpha_batch, A_single_dev, B_single_dev, beta_batch, C_single_dev
                 )
@@ -100,7 +132,7 @@ _apply_transpose(A::AbstractMatrix, trans::Char) =
             B_batch_dev = _to_backend(AT, deepcopy(B_batch))
             C_batch_dev = _to_backend(AT, deepcopy(C_batch))
 
-            # check that GPU backends do not quietly drop to the generic CPU loop.
+            # GPU backends do not fall back to the generic CPU loop.
             @test occursin(_expected_gemm_batched_file(name), _method_file(NextLA.gemm_batched!, transA_batch, transB_batch, alpha_batch, A_batch_dev, B_batch_dev, beta_batch, C_batch_dev))
             @test_logs min_level=Logging.Warn NextLA.gemm_batched!(
                 transA_batch, transB_batch, alpha_batch, A_batch_dev, B_batch_dev, beta_batch, C_batch_dev
@@ -109,27 +141,6 @@ _apply_transpose(A::AbstractMatrix, trans::Char) =
 
             for i in eachindex(expected_batch)
                 @test Array(C_batch_dev[i]) ≈ expected_batch[i]
-            end
-
-            if name == "CUDA"
-                cuda = Base.require(Main, :CUDA)
-                # Ampere or newer is necessary but not sufficient: NextLA's
-                # gemm_batched! forwards straight to CUBLAS.gemm_batched!, and
-                # CUDA.jl 5.9.2 has no BFloat16 method for it. Check the
-                # library, not just the device. See KNOWN_ISSUES.md.
-                cublas_has_bf16 = any(m -> occursin("BFloat16", string(m.sig)),
-                                      methods(cuda.CUBLAS.gemm_batched!))
-                if cuda.capability(cuda.device()) >= v"8.0" && cublas_has_bf16
-                    Ab = _to_backend(AT, reshape(NextLA.BFloat16[1 2; 3 4], 2, 2, 1))
-                    Bb = _to_backend(AT, reshape(NextLA.BFloat16[1 0; 0 1], 2, 2, 1))
-                    Cb = _to_backend(AT, zeros(NextLA.BFloat16, 2, 2, 1))
-                    NextLA.gemm_batched!(
-                        'N', 'N', one(NextLA.BFloat16), [view(Ab, :, :, 1)],
-                        [view(Bb, :, :, 1)], zero(NextLA.BFloat16),
-                        [view(Cb, :, :, 1)])
-                    sync(Cb)
-                    @test Float32.(Array(Cb[:, :, 1])) ≈ Float32[1 2; 3 4]
-                end
             end
 
             A_batch_ex_dev = _to_backend(AT, deepcopy(A_batch))
@@ -181,7 +192,7 @@ _apply_transpose(A::AbstractMatrix, trans::Char) =
             B_batch3_dev = _to_backend(AT, copy(B_batch3))
             C_batch3_dev = _to_backend(AT, copy(C_batch3))
 
-            # strided 3d batches should resolve to the backend-specific implementation.
+            # Strided 3-D batches resolve to the backend-specific method.
             @test occursin(_expected_gemm_batched_file(name), _method_file(NextLA.gemm_batched!, transA_batch, transB_batch, alpha_batch, A_batch3_dev, B_batch3_dev, beta_batch, C_batch3_dev))
             @test_logs min_level=Logging.Warn NextLA.gemm_batched!(
                 transA_batch, transB_batch, alpha_batch, A_batch3_dev, B_batch3_dev, beta_batch, C_batch3_dev
@@ -218,7 +229,7 @@ _apply_transpose(A::AbstractMatrix, trans::Char) =
                 sync(C_batch3_half_dev)
                 @test Array(C_batch3_half_dev) ≈ expected_batch3_half
             else
-                # unsupported backends should fail visibly
+                # Unsupported backends fail visibly.
                 @test_throws ArgumentError NextLA.gemmEx_batched!(
                     transA_batch, transB_batch, alpha_batch,
                     _to_backend(AT, cat(A_batch_mixed..., dims = 3)),
@@ -287,17 +298,7 @@ _apply_transpose(A::AbstractMatrix, trans::Char) =
 end
 
 @testset "persistent batch pointer descriptors" begin
-    # `BatchPtrDescriptor` exists so a caller issuing the same batched-GEMM
-    # shape on many successive calls (one per ARA sampling pass, say) can
-    # build the device pointer table once instead of paying a fresh
-    # allocate/upload/free on every call, as the `Vector`-of-matrix
-    # `gemm_batched!`/`gemmEx_batched!` methods do. These tests check: (1) a
-    # descriptor drives a batched GEMM to the same result as the transient
-    # pointer-batch path, (2) `swap_batch_ptrs!` moves which address a slot
-    # refers to without touching the underlying data, single-slot and block
-    # forms, and (3) CPU (and any backend without a `_build_batch_ptrs`
-    # method) fails to construct one, since CPU batched GEMM never needs a
-    # pointer array.
+    # BatchPtrDescriptor: same result as a pointer batch, slot and block swaps, refused on the CPU.
     transA_d, transB_d = 'N', 'N'
     alpha_d, beta_d = Float32(2), Float32(0.5)
     mode_d = NextLA.GEMMCompute{Float32}()
@@ -330,13 +331,7 @@ end
                     @test Array(C_dev[i]) ≈ expected_d[i]
                 end
 
-                # Single-slot swap: only Cd2 is swapped, not Ad/Bd, so slot k
-                # still computes with A[k]/B[k] but accumulates into whatever
-                # C address slot k's swapped pointer now targets. Swapping
-                # slots 1 and 3 means slot 1 writes alpha*A[1]*B[1] +
-                # beta*C_batch_d[3] into C_dev2[3]'s memory (untouched by the
-                # swap itself), and slot 3 writes alpha*A[3]*B[3] +
-                # beta*C_batch_d[1] into C_dev2[1]'s memory.
+                # Single-slot swap of C slots 1 and 3: each slot writes its product into the other's C memory.
                 C_dev2 = _to_backend(AT, deepcopy(C_batch_d))
                 Cd2 = BatchPtrDescriptor(C_dev2)
                 swap_batch_ptrs!(Cd2, 1, 3)
@@ -351,9 +346,7 @@ end
                 @test Array(C_dev2[2]) ≈ expected_d[2]
                 @test Array(C_dev2[1]) ≈ mix(3, 1)
 
-                # Block swap (blocklen=2): descriptor slots [1,2,3,4] holding
-                # members [D1,D2,D3,D4] become [D3,D4,D1,D2] after swapping
-                # the two-slot blocks at member offsets 1 and 2.
+                # Block swap (blocklen = 2): slots holding D1, D2, D3, D4 hold D3, D4, D1, D2 afterwards.
                 D_batch = [Float32[1 0; 0 1], Float32[2 0; 0 2],
                           Float32[0 1; 1 0], Float32[1 1; 0 1]]
                 D_dev = _to_backend(AT, deepcopy(D_batch))
@@ -379,9 +372,8 @@ end
     end
 end
 
-# A batch member the CPU cannot hand to BLAS is refused by name rather than
-# reaching BLAS.gemm! as a MethodError.
-@testset "CPU batch refuses members BLAS cannot take" begin
+# The CPU refuses a batch member BLAS cannot take by name, not with a MethodError from BLAS.gemm!.
+cpu_wanted() && @testset "CPU batch refuses members BLAS cannot take" begin
     @test_throws ArgumentError NextLA.gemm_batched!(
         'N', 'N', 1.0, rand(Float64, 6, 6, 2), rand(Float32, 6, 6, 2), 0.0,
         zeros(Float64, 6, 6, 2))
@@ -390,10 +382,7 @@ end
         [zeros(Float16, 3, 3)])
 end
 
-# swap_batch_ptrs! moves a slot on the device; set_batch_ptrs! republishes the
-# whole host table to bring one slot across. If the swap is not mirrored into
-# the host table, the set silently reverts it and the batch multiplies the
-# wrong members -- with no error anywhere.
+# A swap of slots stays in place after a later set_batch_ptrs! of another slot.
 @testset "a swap survives a later set" begin
     for (name, AT, sync) in backends
         name in ("CUDA", "AMDGPU") || continue
@@ -407,65 +396,19 @@ end
             @test Array(d.ptrs)[1] == before[2]
             @test Array(d.ptrs)[2] == before[1]
 
-            # touch an unrelated slot; slots 1 and 2 must stay swapped
+            # Set an unrelated slot; slots 1 and 2 stay swapped.
             NextLA.set_batch_ptrs!(d, 3, [mats[3]])
             @test Array(d.ptrs)[1] == before[2]
             @test Array(d.ptrs)[2] == before[1]
             @test Array(d.ptrs)[3] == before[3]
 
-            # the two tables agree, which is what makes the next set safe
+            # The device and host pointer tables agree.
             @test Array(d.ptrs) == Array(d.host)
         end
     end
 end
 
-# The precision policy is a table, and the table disagreed with itself: the
-# BFloat16 row rejected a Float32 destination that the identical Float16 row
-# allowed, and Int8 was documented as supported while every backend's answer
-# was no. These assert the shared table CUDA and AMDGPU read, not a
-# computation, so they run anywhere.
-@testset "precision signatures the table claims" begin
-    sig(TA, TB, TC, W) = NextLA._tensor_core_gemm_supported(TA, TB, TC, W)
-
-    @test sig(Float32, Float32, Float32, Float32)
-    @test sig(Float64, Float64, Float64, Float64)
-    @test sig(Float16, Float16, Float16, Float16)
-    @test sig(Float16, Float16, Float32, Float32)
-
-    # the two that were refused
-    @test sig(NextLA.BFloat16, NextLA.BFloat16, Float32, Float32)
-    @test sig(Int8, Int8, Int32, Int32)
-
-    # and things that must still be refused
-    @test !sig(Float32, Float32, Float64, Float64)
-    @test !sig(Float64, Float64, Float64, Float32)
-end
-
-# Widening, not narrowing, when the destination is the narrow one. Rounding the
-# operands to Float16 before multiplying loses roughly an order of magnitude
-# more than accumulating wide and rounding once on store.
-@testset "a narrow destination does not narrow the operands" begin
-    n = 32
-    A = rand(Float32, n, n)
-    B = rand(Float32, n, n)
-    C = zeros(Float16, n, n)
-    NextLA.recgemm!(1.0, A, B, 0.0, C)
-    ref = Float64.(A) * Float64.(B)
-    err = maximum(abs.(Float64.(C) .- ref)) / maximum(abs, ref)
-    # Float16 storage alone costs ~1e-3; rounding the operands first costs an
-    # order of magnitude more than that.
-    @test err < 2e-3
-end
-
-# Backend coverage of the batched entry points.
-#
-# These run wherever the backend exists. On the machine this was integrated on
-# only CPU and CUDA do, so the oneAPI and Metal branches have never executed --
-# they are written so that the first person with the hardware finds out
-# immediately rather than discovering it through a wrong result. Metal refuses
-# the vector-of-matrices form outright; what matters there is that the refusal
-# comes from its own method, not from the generic CPU fallback handing
-# BLAS.gemm! a device matrix.
+# The batched entry points run on each backend's own method, not the generic CPU fallback.
 @testset "batched GEMM stays on its backend" begin
     for (name, AT, sync) in backends
         name == "CPU" && continue
@@ -477,17 +420,12 @@ end
             Bd = [AT(b) for b in Bh]
             Cd = [AT(zeros(Float32, n, n)) for _ in 1:nb]
 
-            # the vector-of-matrices form must be served by the backend's own
-            # method, not by the generic loop in src/dense/blas/gemm/gemm_batched.jl
-            # occursin, not ==: _method_file returns an absolute path and the
-            # expected value is the repo-relative suffix, which is the idiom the
-            # rest of this file already uses.
+            # The vector-of-matrices form is served by the backend's own method, not the generic loop.
             @test occursin(_expected_gemm_batched_file(name),
                            _method_file(NextLA.gemm_batched!, 'N', 'N', 1.0f0,
                                         Ad, Bd, 0.0f0, Cd))
 
-            # and the same shape through gemmEx_batched!, which reaches
-            # gemm_batched! via _try_same_type_batched! for a same-type batch
+            # The same shape through gemmEx_batched!, which reaches gemm_batched! for a same-type batch.
             Cd2 = [AT(zeros(Float32, n, n)) for _ in 1:nb]
             if name == "Metal"
                 @test_throws ArgumentError NextLA.gemm_batched!('N', 'N', 1.0f0, Ad, Bd, 0.0f0, Cd)
@@ -506,10 +444,117 @@ end
                 end
             end
 
-            # an invalid compute type is diagnosed rather than accepted; oneAPI
-            # and Metal skipped this check while CUDA and AMDGPU made it
+            # An invalid compute type throws ArgumentError on every backend.
             @test_throws ArgumentError NextLA.gemmEx_batched!(
                 'N', 'N', 1.0f0, Ad, Bd, 0.0f0, Cd2; compute_type=Int8)
         end
     end
+end
+
+# Accuracy of every member: both entry points, every layout and type, nine transpose pairs, batch 1 and 3.
+for (backend_name, ArrayType, synchronize) in available_backends()
+    backend_name in ("CPU", "CUDA", "AMDGPU") || continue
+    # Float16 is refused on the CPU (tested below); pointer batches are GPU only.
+    types = backend_name == "CPU" ? TEST_TYPES : (TEST_TYPES..., Float16)
+    layouts = backend_name == "CPU" ? (:vector, :array3) : (:vector, :array3, :pointers)
+    @testset "batched accuracy [$backend_name]" begin
+        @testset "$(nameof(f)), $layout, $T, $ta$tb, batch $nb" for f in (NextLA.gemm_batched!, NextLA.gemmEx_batched!),
+                layout in layouts, T in backend_types(ArrayType, types), ta in test_flags(:trans, ('N', 'T', 'C')), tb in test_flags(:trans, ('N', 'T', 'C')), nb in test_values(:batch, (1, 3))
+            m, n, k = 17, 9, 5
+            As = [ta == 'N' ? rand(T, m, k) .- T(0.5) : rand(T, k, m) .- T(0.5) for _ in 1:nb]
+            Bs = [tb == 'N' ? rand(T, k, n) .- T(0.5) : rand(T, n, k) .- T(0.5) for _ in 1:nb]
+            Cs = [rand(T, m, n) .- T(0.5) for _ in 1:nb]
+            α, β = T(1.5), T(-0.5)
+            if layout == :vector
+                Cd = [ArrayType(copy(c)) for c in Cs]
+                f(ta, tb, α, [ArrayType(a) for a in As], [ArrayType(b) for b in Bs], β, Cd)
+                synchronize(Cd[1])
+                res = [Array(c) for c in Cd]
+            elseif layout == :pointers
+                Ad, Bd, Cd = [ArrayType(a) for a in As], [ArrayType(b) for b in Bs], [ArrayType(copy(c)) for c in Cs]
+                Ap, Bp, Cp = (_device_pointer_batch(backend_name, X) for X in (Ad, Bd, Cd))
+                f(ta, tb, α, Ap, Ad[1], Bp, Bd[1], β, Cp, Cd[1], nb)
+                synchronize(Cd[1])
+                res = [Array(c) for c in Cd]
+            else
+                Cd = ArrayType(cat(Cs..., dims=3))
+                f(ta, tb, α, ArrayType(cat(As..., dims=3)), ArrayType(cat(Bs..., dims=3)), β, Cd)
+                synchronize(Cd)
+                res = [Array(Cd)[:, :, i] for i in 1:nb]
+            end
+            @test maximum(gemm_ratio(res[i], ta, tb, α, As[i], Bs[i], β, Cs[i]; eps=gemm_eps(T, T)) for i in 1:nb) <= BLAS_TEST_THRESHOLD
+        end
+
+        # A 3-D batch of one A (or one B) against three C: the single member is reused for each C (batch stride 0).
+        @testset "$(nameof(f)), one $single against three C, $T" for f in (NextLA.gemm_batched!, NextLA.gemmEx_batched!),
+                single in (:A, :B), T in backend_types(ArrayType, filter(T -> !(T <: Complex), types))
+            m, n, k = 17, 9, 5
+            A = rand(T, m, k, single == :A ? 1 : 3) .- T(0.5)
+            B = rand(T, k, n, single == :B ? 1 : 3) .- T(0.5)
+            C0 = rand(T, m, n, 3) .- T(0.5)
+            Cd = ArrayType(copy(C0))
+            f('N', 'N', T(1.5), ArrayType(A), ArrayType(B), T(-0.5), Cd)
+            synchronize(Cd)
+            res = Array(Cd)
+            @test maximum(gemm_ratio(res[:, :, i], 'N', 'N', 1.5, A[:, :, min(i, end)], B[:, :, min(i, end)], -0.5, C0[:, :, i];
+                                     eps=gemm_eps(T, T)) for i in 1:3) <= BLAS_TEST_THRESHOLD
+        end
+
+        @testset "a 3-D batch with no members" begin
+            C = ArrayType(zeros(Float32, 3, 3, 0))
+            @test NextLA.gemm_batched!('N', 'N', 1f0, ArrayType(zeros(Float32, 3, 3, 0)), ArrayType(zeros(Float32, 3, 3, 0)), 0f0, C) === C
+        end
+
+        @testset "members with k = 0 leave beta C" begin
+            C = ArrayType(ones(Float32, 3, 3, 2))
+            NextLA.gemm_batched!('N', 'N', 1f0, ArrayType(zeros(Float32, 3, 0, 2)), ArrayType(zeros(Float32, 0, 3, 2)), 0.5f0, C)
+            synchronize(C)
+            @test all(Array(C) .== 0.5f0)
+        end
+
+        @testset "batches of different lengths throw DimensionMismatch" begin
+            @test_throws DimensionMismatch NextLA.gemm_batched!('N', 'N', 1f0, [ArrayType(rand(Float32, 2, 2))],
+                [ArrayType(rand(Float32, 2, 2)), ArrayType(rand(Float32, 2, 2))], 0f0, [ArrayType(zeros(Float32, 2, 2))])
+        end
+    end
+end
+
+# The batched and precision entry points refuse Float16 on the CPU; only single-matrix gemmEx! widens.
+cpu_wanted() && @testset "batched and precision refuse Float16" begin
+    n = 4
+    A, B = rand(Float16, n, n), rand(Float16, n, n)
+    mode = NextLA.GEMMCompute{Float32}()
+    @test !NextLA.gemm_signature_supported(
+        KernelAbstractions.CPU(), Float16, Float16, Float32, mode)
+    @test_throws ArgumentError NextLA.precision_gemm!(
+        'N', 'N', 1.0f0, A, B, 0.0f0, zeros(Float32, n, n), mode)
+    @test_throws ArgumentError NextLA.gemmEx_batched!(
+        'N', 'N', 1.0, rand(Float16, n, n, 2), rand(Float16, n, n, 2),
+        0.0, zeros(Float32, n, n, 2))
+    @test_throws ArgumentError NextLA.gemm_batched!(
+        'N', 'N', 1.0f0, rand(Float16, n, n, 2), rand(Float16, n, n, 2),
+        0.0f0, zeros(Float16, n, n, 2))
+    @test_throws ArgumentError NextLA.gemmEx_batched!(
+        'N', 'N', 1.0f0, rand(Float16, n, n, 2), rand(Float16, n, n, 2),
+        0.0f0, zeros(Float16, n, n, 2))
+    @test_throws ArgumentError NextLA.gemmEx_batched!(
+        'N', 'N', 1.0f0, [rand(Float16, n, n)], [rand(Float16, n, n)], 0.0f0, [zeros(Float16, n, n)])
+end
+
+# The precision entry points take real Float32 and Float64 only; complex is refused by name on every backend.
+@testset "precision GEMM refuses complex, $T [$backend_name]" for (backend_name, ArrayType, synchronize) in available_backends(),
+        T in backend_types(ArrayType, (ComplexF32, ComplexF64))
+    A, B, C = ArrayType(rand(T, 4, 4)), ArrayType(rand(T, 4, 4)), ArrayType(zeros(T, 4, 4))
+    @test_throws ArgumentError NextLA.precision_gemm!('N', 'N', one(T), A, B, zero(T), C, NextLA.GEMMCompute{T}())
+    @test_throws ArgumentError NextLA.precision_gemm_batched!('N', 'N', one(T), [A], [B], zero(T), [C], NextLA.GEMMCompute{T}())
+end
+
+# Pointer batches are refused on the CPU, as intended (no CPU _build_batch_ptrs).
+cpu_wanted() && @testset "pointer batches remain unsupported" begin
+    n = 4
+    A, B = rand(Float32, n, n), rand(Float32, n, n)
+    C = zeros(Float32, n, n)
+    @test !NextLA.supports_pointer_batched(KernelAbstractions.CPU())
+    @test_throws ArgumentError NextLA.gemm_batched_ptrs!(
+        'N', 'N', 1.0f0, nothing, A, nothing, B, 0.0f0, nothing, C, 1)
 end

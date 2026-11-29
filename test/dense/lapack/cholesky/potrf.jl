@@ -1,124 +1,110 @@
-# Single-matrix Cholesky. potrf! returns (A, info) and overwrites only the
-# triangle named by uplo, so the tests assert both: the factor reconstructs the
-# input, and the untouched triangle still holds what it did on entry.
-#
-# LinearAlgebra.cholesky is the oracle. It raises PosDefException on an
-# indefinite input where potrf! reports info > 0 instead, so that case is
-# checked directly rather than against it.
+# potrf! (src/dense/lapack/cholesky/potrf.jl): LAPACK on the CPU, cuSOLVER/rocSOLVER on a GPU.
 
-@testset "POTRF [$backend_name]" for (backend_name, ArrayType, synchronize) in available_backends()
-    @testset "$T" for T in TEST_TYPES
-        rtol = test_rtol(T)
+test_params(n = "order of A")   # the number options it takes (--params)
 
-        @testset "uplo=$uplo n=$n" for uplo in ('L', 'U'), n in (1, 2, 8, 32, 64)
-            R = rand(T, n, n)
-            A0 = R * R' + T(n) * I          # symmetric/Hermitian positive definite
+_potrf_spd(T, n) = (R = rand(T, n, n) .- T(0.5); S = R * R' + T(n) * I; (S + S') / 2)
+_potrf_spd16(T, n) = T === Float16 ? Float16.(_potrf_spd(Float32, n)) : _potrf_spd(T, n)   # Float16 built in Float32 (Float16 matmul is slow)
+
+for (backend_name, ArrayType, synchronize) in available_backends()
+    @testset "POTRF [$backend_name]" begin
+        # Factor within dpot01's ratio; the other triangle unchanged.
+        @testset "$T, uplo=$uplo, n=$n" for T in backend_types(ArrayType, (Float16, TEST_TYPES...)), uplo in test_flags(:uplo, ('L', 'U')), n in test_values(:n, (1, 2, 7, 33, 100))
+            A0 = _potrf_spd(T, n)
             Ad = ArrayType(copy(A0))
-
             F, info = NextLA.potrf!(uplo, Ad)
             synchronize(F)
+            @test F === Ad && info == 0
+            @test chol_ratio(F, uplo, A0; eps=eps(real(T))) <= LAPACK_TEST_THRESHOLD
+            @test other_triangle(uplo, F) == other_triangle(uplo, A0)
+        end
+
+        # info is the order of the first leading minor that is not positive definite.
+        @testset "not positive definite, $T" for T in backend_types(ArrayType, (Float16, TEST_TYPES...))
+            A = Matrix{T}(I, 6, 6)
+            A[4, 4] = -1
+            @test NextLA.potrf!('L', ArrayType(A))[2] == 4
+        end
+
+        # The opposite triangle is not read: NaN there leaves the factor right and stays as it was.
+        has_device_potrf(backend_name) && @testset "opposite triangle not read, $T, uplo=$uplo, n=$n" for T in backend_types(ArrayType, (Float16, Float32, Float64)),
+                uplo in test_flags(:uplo, ('L', 'U')), n in test_values(:n, (2, 33, 100))
+            A0 = _potrf_spd(T, n)
+            Ain = copy(A0)
+            Ain[uplo == 'L' ? triu(trues(n, n), 1) : tril(trues(n, n), -1)] .= T(NaN)
+            F, info = NextLA.potrf!(uplo, ArrayType(copy(Ain)))
+            synchronize(F)
             @test info == 0
-
-            A = Array(F)
-            if uplo == 'L'
-                L = LowerTriangular(A)
-                @test norm(L * L' - A0) / norm(A0) < rtol
-            else
-                U = UpperTriangular(A)
-                @test norm(U' * U - A0) / norm(A0) < rtol
-            end
+            @test chol_ratio(F, uplo, A0; eps=eps(T)) <= LAPACK_TEST_THRESHOLD
+            @test isequal(other_triangle(uplo, F), other_triangle(uplo, Ain))
         end
 
-        # The opposite triangle is neither read nor written by LAPACK, so it
-        # must survive untouched. Easy to break by "helpfully" zeroing it.
-        @testset "leaves the opposite triangle alone (uplo=$uplo)" for uplo in ('L', 'U')
-            n = 16
-            R = rand(T, n, n)
-            A0 = R * R' + T(n) * I
-            Ad = ArrayType(copy(A0))
-            NextLA.potrf!(uplo, Ad)
-            A = Array(Ad)
-            if uplo == 'L'
-                @test triu(A, 1) == triu(A0, 1)
-            else
-                @test tril(A, -1) == tril(A0, -1)
-            end
+        # Float16 is exactly the Float32 factor rounded once, computed on the same backend.
+        has_device_potrf(backend_name) && @testset "Float16 is the rounded Float32 factor, uplo=$uplo" for T in backend_types(ArrayType, (Float16,)), uplo in test_flags(:uplo, ('L', 'U'))
+            A0 = _potrf_spd16(T, 32)
+            want, _ = NextLA.potrf!(uplo, ArrayType(Float32.(A0)))
+            @test Array(NextLA.potrf!(uplo, ArrayType(copy(A0)))[1]) == Float16.(Array(want))
         end
-    end
 
-    @testset "defaults to lower" begin
-        n = 16
-        R = rand(Float64, n, n)
-        A0 = R * R' + n * I
-        a = ArrayType(copy(A0)); b = ArrayType(copy(A0))
-        NextLA.potrf!(a)
-        NextLA.potrf!('L', b)
-        @test Array(a) == Array(b)
-    end
+        # Big sizes and multiples; Float16 also exactly the rounded Float32 factor.
+        has_device_potrf(backend_name) && @testset "n = $n, $T, uplo=$uplo" for n in test_values(:n, (1024, 2048, 4096)), T in backend_types(ArrayType, (Float16, Float32, Float64)),
+                uplo in test_flags(:uplo, ('L', 'U'))
+            A0 = _potrf_spd16(T, n)
+            F, info = NextLA.potrf!(uplo, ArrayType(copy(A0)))
+            synchronize(F)
+            @test info == 0
+            @test chol_ratio(F, uplo, A0; eps=eps(T)) <= LAPACK_TEST_THRESHOLD
+            @test other_triangle(uplo, F) == other_triangle(uplo, A0)
+            T === Float16 && @test Array(F) == Float16.(Array(NextLA.potrf!(uplo, ArrayType(Float32.(A0)))[1]))
+        end
 
-    @testset "argument errors" begin
-        A = ArrayType(rand(Float64, 4, 4) + 4I)
-        @test_throws ArgumentError NextLA.potrf!('X', A)
-        @test_throws DimensionMismatch NextLA.potrf!('L', ArrayType(rand(Float64, 4, 5)))
+        has_device_potrf(backend_name) && @testset "n = 0" begin
+            T = supports_float64(ArrayType) ? Float64 : Float32
+            @test NextLA.potrf!('L', ArrayType(zeros(T, 0, 0)))[2] == 0
+        end
+
+        # A view inside a larger matrix (a Float16 view is the recursive Cholesky's leaf): only the view's triangle changes.
+        has_device_potrf(backend_name) && @testset "a view, $T, uplo=$uplo" for T in backend_types(ArrayType, (Float16, TEST_TYPES...)), uplo in test_flags(:uplo, T <: Real ? ('L', 'U') : ('L',))
+            A0 = _potrf_spd(T, 10)
+            Big = zeros(T, 12, 13)
+            Big[2:11, 3:12] .= A0
+            Bd = ArrayType(copy(Big))
+            V = view(Bd, 2:11, 3:12)
+            F, info = NextLA.potrf!(uplo, V)
+            synchronize(Bd)
+            @test F === V && info == 0
+            B = Array(Bd)
+            @test chol_ratio(B[2:11, 3:12], uplo, A0; eps=eps(real(T))) <= LAPACK_TEST_THRESHOLD
+            @test other_triangle(uplo, B[2:11, 3:12]) == other_triangle(uplo, A0)
+            outside = trues(12, 13); outside[2:11, 3:12] .= false
+            @test B[outside] == Big[outside]
+        end
+
+        has_device_potrf(backend_name) && @testset "defaults to lower" begin
+            T = supports_float64(ArrayType) ? Float64 : Float32
+            A0 = _potrf_spd(T, 16)
+            a, b = ArrayType(copy(A0)), ArrayType(copy(A0))
+            NextLA.potrf!(a)
+            NextLA.potrf!('L', b)
+            @test Array(a) == Array(b)
+        end
+
+        @testset "dispatches to its own backend" begin
+            @test occursin(_expected_potrf_file(backend_name), _method_file(NextLA.potrf!, 'L', ArrayType(rand(Float32, 8, 8))))
+        end
+
+        @testset "argument errors" begin
+            @test_throws ArgumentError NextLA.potrf!('X', ArrayType(rand(Float32, 4, 4) + 4I))
+            @test_throws DimensionMismatch NextLA.potrf!('L', ArrayType(rand(Float32, 4, 5)))
+        end
     end
 end
 
-@testset "POTRF non-positive-definite reports info" begin
-    # Indefinite: LinearAlgebra.cholesky would raise, potrf! returns info > 0
-    # naming the order of the failing leading minor.
-    A = Matrix{Float64}([1.0 2.0; 2.0 1.0])
-    _, info = NextLA.potrf!('L', copy(A))
-    @test info > 0
-    @test_throws PosDefException cholesky(A)
-end
-
-@testset "POTRF dispatches to the right implementation" begin
-    # The generic method is CPU-only on purpose -- no silent host round-trip --
-    # so each backend must reach its own wrapper rather than falling through.
-    for (name, AT, _) in available_backends()
-        A = AT(rand(Float64, 8, 8) + 8I)
-        @test occursin(_expected_potrf_file(name), _method_file(NextLA.potrf!, 'L', A))
-    end
-end
-
-# Float16 has no LAPACK, cuSOLVER or rocSOLVER routine, so potrf! factors a
-# Float32 copy and rounds back once. On the CPU the claim is exact: the result
-# is the Float32 factor rounded to Float16. On a GPU the vendor factor can
-# differ from LAPACK in the last Float32 bit, so there the factor is held to
-# reconstructing the input at Float16 accuracy instead. Both keep the opposite
-# triangle untouched and return (A, info) in place.
-@testset "POTRF Float16 [$backend_name]" for (backend_name, ArrayType, synchronize) in available_backends()
-    backend_name in ("CPU", "CUDA", "AMDGPU") || continue
-    @testset "uplo=$uplo n=$n" for uplo in ('L', 'U'), n in (1, 8, 32)
-        R = rand(Float32, n, n)
-        A0 = Float16.(R * R' + Float32(n) * I)
-        Ad = ArrayType(copy(A0))
-
-        F, info = NextLA.potrf!(uplo, Ad)
-        synchronize(F)
-        @test info == 0
-        @test F === Ad && eltype(F) == Float16
-
-        A = Array(F)
-        if backend_name == "CPU"
-            want, _ = NextLA.potrf!(uplo, Float32.(A0))
-            @test A == Float16.(want)
-        end
-        A32, A032 = Float32.(A), Float32.(A0)
-        if uplo == 'L'
-            L = LowerTriangular(A32)
-            @test norm(L * L' - A032) / norm(A032) < 1e-2
-            @test triu(A, 1) == triu(A0, 1)
-        else
-            U = UpperTriangular(A32)
-            @test norm(U' * U - A032) / norm(A032) < 1e-2
-            @test tril(A, -1) == tril(A0, -1)
-        end
-    end
-
-    @testset "reports info on an indefinite Float16 matrix" begin
-        A = ArrayType(Float16[1 2; 2 1])
-        _, info = NextLA.potrf!('L', A)
-        @test info > 0
-    end
+# A device view whose rows are not consecutive: factored through a contiguous copy, rows outside the view kept (B29).
+@testset "a row-strided device view [$name]" for (name, AT, sync) in filter(b -> b[1] == "CUDA", available_backends())
+    S = Float32.(_potrf_spd(Float64, 8))
+    P = rand(Float32, 16, 8); P[1:2:16, :] .= S
+    Pd = AT(copy(P))
+    _, info = NextLA.potrf!('L', view(Pd, 1:2:16, :))
+    R = Array(Pd)
+    @test info == 0 && chol_ratio(R[1:2:16, :], 'L', S; eps=eps(Float32)) <= LAPACK_TEST_THRESHOLD && R[2:2:16, :] == P[2:2:16, :]
 end

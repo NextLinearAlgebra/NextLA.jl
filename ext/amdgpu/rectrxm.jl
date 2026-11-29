@@ -34,17 +34,13 @@ function NextLA.unified_rectrxm!(side::Char,
                                  func::Char,
                                  A::AMDGPU.ROCMatrix{T},
                                  B::AMDGPU.ROCMatrix{T}) where {T<:Union{Float32,Float64,ComplexF32,ComplexF64}}
-    if diag != 'N' && diag != 'U'
-        throw(ArgumentError("diag must be 'N' or 'U', got '$diag'"))
-    end
+    side, uplo, trans, diag, func = NextLA._trxm_flags(side, uplo, trans, diag, func)
     if func == 'S'
         rocBLAS.trsm!(side, uplo, trans, diag, T(alpha), A, B)
     elseif func == 'M'
         C = similar(B)
         rocBLAS.trmm!(side, uplo, trans, diag, T(alpha), A, B, C)
         copyto!(B, C)
-    else
-        throw(ArgumentError("func must be 'S' or 'M', got '$func'"))
     end
     return B
 end

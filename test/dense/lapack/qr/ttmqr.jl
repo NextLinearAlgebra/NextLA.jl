@@ -1,167 +1,127 @@
+# ttmqr! (src/dense/lapack/qr/ttmqr.jl): apply Q from ttqrt! to [C1; C2] or [C1 C2] (LAPACK tpmqrt, l = n).
+
+test_params(m = "rows of A2", n = "order of the triangle A1", ib = "inner block size")   # the number options it takes (--params)
+
+# tpqr_q (test/setup/accuracy.jl) in Float64, for big tiles where BigFloat is too slow (LAPACK's own ratios are in working precision).
+function _tpqr_q64(V2, Tm, n, m, ib)
+    Vb, Tb = Float64.(Array(V2)), Float64.(Array(Tm))
+    Q = Matrix{Float64}(I, n + m, n + m)
+    for ii in reverse(collect(1:ib:n))
+        sb = min(ib, n - ii + 1)
+        V = zeros(n + m, sb)
+        for j in 1:sb
+            V[ii+j-1, j] = 1
+            V[n+1:n+m, j] = Vb[:, ii+j-1]
+        end
+        Q -= V * (UpperTriangular(Tb[1:sb, ii:ii+sb-1]) * (V' * Q))
+    end
+    return Q
+end
+
+# A ttqrt! factor (V2, T) of [A1; A2], A2 m×n upper triangular, and its Q formed exactly (tpqr_q) or in Float64.
+function _ttmqr_factor(T, n, m, ib; wide = big)
+    A1, A2 = triu(randn(T, n, n)) + T(2) * I, triu(randn(T, m, n))
+    Tm = zeros(T, ib, n)
+    NextLA.ttqrt!(m, n, ib, A1, A2, Tm, zeros(T, n), zeros(T, ib * n))
+    return A2, Tm, wide === big ? tpqr_q(triu(A2), Tm, n, m, ib) : _tpqr_q64(triu(A2), Tm, n, m, ib)
+end
+
+# dqrt03-style ratio ‖C - op(Q) C0‖₁ / ((n + m) ‖C0‖₁ eps) of the stacked [C1; C2] or [C1 C2].
+function _ttmqr_ratio(c1, c2, side, trans, Q, C1, C2; wide = big)
+    Qt = trans == 'N' ? Q : Q'
+    C0 = side == 'L' ? wide.([C1; C2]) : wide.([C1 C2])
+    got = side == 'L' ? wide.([Array(c1); Array(c2)]) : wide.([Array(c1) Array(c2)])
+    exact = side == 'L' ? Qt * C0 : C0 * Qt
+    return Float64(opnorm(got - exact, 1) / (size(Q, 1) * opnorm(C0, 1) * wide(eps(real(eltype(C1))))))
+end
+
+# Applies op(Q) of order n + m to C1 (n rows or columns) and C2 (m), with q the other dimension.
+function _ttmqr_apply!(side, trans, n, m, q, ib, c1, c2, V2, Tm, AT)
+    T = eltype(c1)
+    side == 'L' ? NextLA.ttmqr!('L', trans, n, q, m, q, n, ib, c1, c2, AT(V2), AT(Tm), AT(zeros(T, ib * q))) :
+                  NextLA.ttmqr!('R', trans, q, n, q, m, n, ib, c1, c2, AT(V2), AT(Tm), AT(zeros(T, ib * q)))
+end
+
 for (backend_name, ArrayType, synchronize) in available_backends()
     @testset "TTMQR [$backend_name]" begin
-        @testset "$T" for T in TEST_TYPES
-            rtol = test_rtol(T)
-
-            @testset "side=$side, trans=$trans" for side in ['L', 'R'],
-                                                    trans in ['N', 'C']
-                n = 24
-                k = 16
-                ib = 8
-
-                A1 = randn(T, n, n)
-                A2 = randn(T, n, n)
-                V = triu(randn(T, n, k))
-                Tm = triu(rand(T, ib, k))
-
-                A1_orig = copy(A1)
-                A2_orig = copy(A2)
-
-                A1_n = ArrayType(copy(A1))
-                A2_n = ArrayType(copy(A2))
-                V_n = ArrayType(copy(V))
-                Tm_n = ArrayType(copy(Tm))
-                work = ArrayType(zeros(T, side == 'L' ? ib * n : n * ib))
-                NextLA.ttmqr!(side, trans, n, n, n, n, k, ib,
-                              A1_n, A2_n, V_n, Tm_n, work)
-                synchronize(A1_n)
-
-                A1_l = copy(A1)
-                A2_l = copy(A2)
-                lapack_tpmqrt!(T, side, trans, 0, V, Tm, A1_l, A2_l)
-
-                @test Array(A1_n) ≈ A1_l rtol=rtol
-                @test Array(A2_n) ≈ A2_l rtol=rtol
-                @test !isapprox(Array(A1_n), A1_orig; rtol=rtol) || !isapprox(Array(A2_n), A2_orig; rtol=rtol)
-
-                A1_cpu = Array(A1_n)
-                A2_cpu = Array(A2_n)
-                @test all(isfinite.(A1_cpu))
-                @test all(isfinite.(A2_cpu))
-            end
-
-            @testset "Helper matches kernel (side=$side)" for side in ['L', 'R']
-                n = 24
-                k = 16
-                ib = 8
-
-                A1 = randn(T, n, n)
-                A2 = randn(T, n, n)
-                V = triu(randn(T, n, k))
-                Tm = triu(rand(T, ib, k))
-
-                A1_h = ArrayType(copy(A1))
-                A2_h = ArrayType(copy(A2))
-                V_n = ArrayType(copy(V))
-                Tm_n = ArrayType(copy(Tm))
-                NextLA.ttmqr!(side, 'N', A1_h, A2_h, V_n, Tm_n)
-                synchronize(A1_h)
-
-                A1_k = ArrayType(copy(A1))
-                A2_k = ArrayType(copy(A2))
-                work = ArrayType(zeros(T, side == 'L' ? ib * n : n * ib))
-                NextLA.ttmqr!(side, 'N', n, n, n, n, k, ib,
-                              A1_k, A2_k, V_n, Tm_n, work)
-                synchronize(A1_k)
-
-                @test A1_h ≈ A1_k rtol=rtol
-                @test A2_h ≈ A2_k rtol=rtol
-            end
-
-            @testset "trans='T' accepted for real types" begin
-                if !(T <: Complex)
-                    n = 16
-                    k = 8
-                    ib = 4
-                    A1 = ArrayType(copy(randn(T, n, n)))
-                    A2 = ArrayType(copy(randn(T, n, n)))
-                    V = ArrayType(copy(triu(randn(T, n, k))))
-                    Tm = ArrayType(copy(triu(rand(T, ib, k))))
-                    work = ArrayType(zeros(T, ib * n))
-                    @test_nowarn NextLA.ttmqr!('L', 'T', n, n, n, n, k, ib,
-                                               A1, A2, V, Tm, work)
-                end
+        # Both sides and trans, Q from a real factorization, several shapes and block sizes.
+        @testset "$T, side=$side, trans=$trans" for T in backend_types(ArrayType, (Float16, TEST_TYPES...)), side in test_flags(:side, ('L', 'R')), trans in test_flags(:trans, ('N', 'C'))
+            T === Float16 && backend_name != "CPU" && continue   # below
+            for (n, m, ib) in test_cases((:n, :m, :ib), ((1, 1, 1), (5, 5, 2), (7, 7, 3), (7, 9, 3), (24, 24, 8), (16, 16, 4), (5, 5, 8)))
+                V2, Tm, Q = _ttmqr_factor(T, n, m, ib)
+                q = 9
+                C1, C2 = side == 'L' ? (randn(T, n, q), randn(T, m, q)) : (randn(T, q, n), randn(T, q, m))
+                c1, c2 = ArrayType(copy(C1)), ArrayType(copy(C2))
+                _ttmqr_apply!(side, trans, n, m, q, ib, c1, c2, V2, Tm, ArrayType)
+                synchronize(c1)
+                @test _ttmqr_ratio(c1, c2, side, trans, Q, C1, C2) <= LAPACK_TEST_THRESHOLD
             end
         end
 
-        @testset "Rectangular tiles (m ≠ n)" begin
-            ET = Float64
-            rtol_r = test_rtol(ET)
+        # Float16 on a GPU: parfb! falls back to scalar indexing (source issue B40).
+        backend_name == "CPU" || @testset "Float16" begin
+            V2, Tm, _ = _ttmqr_factor(Float16, 7, 7, 3)
+            @test_broken (_ttmqr_apply!('L', 'N', 7, 7, 9, 3, ArrayType(randn(Float16, 7, 9)), ArrayType(randn(Float16, 7, 9)), V2, Tm, ArrayType); true)
+        end
 
-            @testset "Wide A1: side=$side" for side in ['L', 'R']
-                m_tile, n_tile = 16, 32
-                k = min(m_tile, n_tile)
-                ib = 4
-
-                A1 = randn(ET, m_tile, n_tile)
-                A2 = randn(ET, m_tile, n_tile)
-                v_rows = side == 'L' ? m_tile : n_tile
-                V = triu(randn(ET, v_rows, k))
-                Tm = triu(rand(ET, ib, k))
-
-                A1_n = ArrayType(copy(A1))
-                A2_n = ArrayType(copy(A2))
-                V_n = ArrayType(copy(V))
-                Tm_n = ArrayType(copy(Tm))
-                if side == 'L'
-                    work = ArrayType(zeros(ET, ib * n_tile))
-                else
-                    work = ArrayType(zeros(ET, m_tile * ib))
-                end
-                @test_nowarn NextLA.ttmqr!(side, 'N', m_tile, n_tile, m_tile, n_tile,
-                                           k, ib, A1_n, A2_n, V_n, Tm_n, work)
-            end
-
-            @testset "Helper rectangular: side=$side" for side in ['L', 'R']
-                m_tile, n_tile = 16, 32
-                k = min(m_tile, n_tile)
-                ib = 4
-
-                A1 = randn(ET, m_tile, n_tile)
-                A2 = randn(ET, m_tile, n_tile)
-                v_rows = side == 'L' ? m_tile : n_tile
-                V_cpu = triu(randn(ET, v_rows, k))
-                Tm_cpu = zeros(ET, ib, n_tile)
-                Tm_cpu[:, 1:k] .= triu(rand(ET, ib, k))
-                V_n = ArrayType(copy(V_cpu))
-                Tm_wide = ArrayType(copy(Tm_cpu))
-
-                A1_h = ArrayType(copy(A1))
-                A2_h = ArrayType(copy(A2))
-                @test_nowarn NextLA.ttmqr!(side, 'N', A1_h, A2_h, V_n, Tm_wide)
-                synchronize(A1_h)
-
-                A1_k = ArrayType(copy(A1))
-                A2_k = ArrayType(copy(A2))
-                kmax = side == 'L' ? m_tile : n_tile
-                k_eff = min(n_tile, kmax, size(V_n, 2))
-                work = ArrayType(zeros(ET, side == 'L' ? ib * n_tile : m_tile * ib))
-                NextLA.ttmqr!(side, 'N', m_tile, n_tile, m_tile, n_tile,
-                              k_eff, ib, A1_k, A2_k, V_n, Tm_wide, work)
-                synchronize(A1_k)
-
-                @test A1_h ≈ A1_k rtol=rtol_r
-                @test A2_h ≈ A2_k rtol=rtol_r
+        # Square tiles of the size tiled QR uses (nb = 256, ib = 32) and multiples of it, Q in Float64; Float16 on a GPU fails (B40, above).
+        @testset "tiles n=$n, m=$m, ib=$ib, $T" for T in backend_types(ArrayType, (Float16, Float32, Float64)),
+                (n, m, ib) in test_cases((:n, :m, :ib), ((256, 256, 32), (512, 512, 32), (1024, 1024, 32));
+                                                                        valid = (n, m, ib) -> m >= n || "m < n is factored only partly (B39)")
+            T === Float16 && backend_name != "CPU" && continue
+            V2, Tm, Q = _ttmqr_factor(T, n, m, ib; wide = Float64)
+            for side in test_flags(:side, ('L', 'R')), trans in test_flags(:trans, ('N', 'C'))
+                C1, C2 = side == 'L' ? (randn(T, n, n), randn(T, m, n)) : (randn(T, n, n), randn(T, n, m))
+                c1, c2 = ArrayType(copy(C1)), ArrayType(copy(C2))
+                _ttmqr_apply!(side, trans, n, m, n, ib, c1, c2, V2, Tm, ArrayType)
+                synchronize(c1)
+                @test _ttmqr_ratio(c1, c2, side, trans, Q, C1, C2; wide = Float64) <= LAPACK_TEST_THRESHOLD
             end
         end
 
-        @testset "k=0 is a no-op" begin
-            A1 = ArrayType(copy(rand(ComplexF64, 8, 8)))
-            A2 = ArrayType(copy(rand(ComplexF64, 8, 8)))
-            A1_orig = copy(A1)
-            A2_orig = copy(A2)
-            NextLA.ttmqr!('L', 'N', 8, 8, 8, 8, 0, 0,
-                          A1, A2, ArrayType(zeros(ComplexF64, 8, 0)), ArrayType(zeros(ComplexF64, 0, 0)), ArrayType(zeros(ComplexF64, 0)))
-            synchronize(A1)
-            @test A1 ≈ A1_orig
-            @test A2 ≈ A2_orig
+        @testset "real trans = 'T' is 'C', $T" for T in backend_types(ArrayType, (Float32, Float64))
+            V2, Tm, _ = _ttmqr_factor(T, 7, 7, 3)
+            C1, C2 = randn(T, 7, 9), randn(T, 7, 9)
+            a1, a2, b1, b2 = ArrayType(copy(C1)), ArrayType(copy(C2)), ArrayType(copy(C1)), ArrayType(copy(C2))
+            _ttmqr_apply!('L', 'T', 7, 7, 9, 3, a1, a2, V2, Tm, ArrayType)
+            _ttmqr_apply!('L', 'C', 7, 7, 9, 3, b1, b2, V2, Tm, ArrayType)
+            @test Array(a1) == Array(b1) && Array(a2) == Array(b2)
+        end
+
+        @testset "the short form equals the long form, side=$side" for side in test_flags(:side, ('L', 'R'))
+            T = supports_float64(ArrayType) ? Float64 : Float32
+            V2, Tm, _ = _ttmqr_factor(T, 7, 7, 3)
+            C1, C2 = side == 'L' ? (randn(T, 7, 9), randn(T, 7, 9)) : (randn(T, 9, 7), randn(T, 9, 7))
+            a1, a2, b1, b2 = ArrayType(copy(C1)), ArrayType(copy(C2)), ArrayType(copy(C1)), ArrayType(copy(C2))
+            NextLA.ttmqr!(side, 'C', a1, a2, ArrayType(V2), ArrayType(Tm))
+            _ttmqr_apply!(side, 'C', 7, 7, 9, 3, b1, b2, V2, Tm, ArrayType)
+            @test Array(a1) == Array(b1) && Array(a2) == Array(b2)
+        end
+
+        @testset "k = 0 leaves C; bad side or trans is refused" begin
+            T = supports_float64(ArrayType) ? Float64 : Float32
+            C1, C2 = randn(T, 8, 8), randn(T, 8, 8)
+            a1, a2 = ArrayType(copy(C1)), ArrayType(copy(C2))
+            NextLA.ttmqr!('L', 'N', 8, 8, 8, 8, 0, 0, a1, a2, ArrayType(zeros(T, 8, 0)), ArrayType(zeros(T, 0, 0)), ArrayType(zeros(T, 0)))
+            @test Array(a1) == C1 && Array(a2) == C2
+            Z = ArrayType(zeros(T, 8, 8))
+            @test_throws ArgumentError NextLA.ttmqr!('X', 'N', 8, 8, 8, 8, 4, 2, Z, Z, ArrayType(zeros(T, 8, 4)), ArrayType(zeros(T, 2, 4)), ArrayType(zeros(T, 16)))
+            @test_throws ArgumentError NextLA.ttmqr!('L', 'X', 8, 8, 8, 8, 4, 2, Z, Z, ArrayType(zeros(T, 8, 4)), ArrayType(zeros(T, 2, 4)), ArrayType(zeros(T, 16)))
         end
     end
 end
 
-@testset "TTMQR Error handling" begin
-    @test_throws ArgumentError NextLA.ttmqr!('X', 'N', 8, 8, 8, 8, 4, 2,
-        zeros(8, 8), zeros(8, 8), zeros(8, 4), zeros(2, 4), zeros(16))
-    @test_throws ArgumentError NextLA.ttmqr!('L', 'X', 8, 8, 8, 8, 4, 2,
-        zeros(8, 8), zeros(8, 8), zeros(8, 4), zeros(2, 4), zeros(16))
+# The same C1, C2 as LAPACK's tpmqrt (l = n), within 2(n + m) eps relative.
+cpu_wanted() && @testset "TTMQR against LAPACK, $T, side=$side, trans=$trans" for T in test_types(TEST_TYPES), side in test_flags(:side, ('L', 'R')), trans in test_flags(:trans, ('N', 'C'))
+    for (n, m, ib) in test_cases((:n, :m, :ib), ((7, 7, 3), (24, 24, 8), (16, 16, 4)); valid = (n, m, ib) -> ib > n ? "LAPACK's tpmqrt needs ib ≤ n" :
+                                                                                     m != n ? "this comparison takes m = n (ttqrt!'s triangle is the top of A2, LAPACK's l = n triangle the bottom)" : true)
+        V2, Tm, _ = _ttmqr_factor(T, n, m, ib)
+        C1, C2 = side == 'L' ? (randn(T, n, 9), randn(T, m, 9)) : (randn(T, 9, n), randn(T, 9, m))
+        c1, c2, L1, L2 = copy(C1), copy(C2), copy(C1), copy(C2)
+        _ttmqr_apply!(side, trans, n, m, 9, ib, c1, c2, V2, Tm, Array)
+        lapack_tpmqrt!(T, side, (T <: Real && trans == 'C') ? 'T' : trans, m, V2, Tm, L1, L2)
+        L = side == 'L' ? [L1; L2] : [L1 L2]
+        got = side == 'L' ? [c1; c2] : [c1 c2]
+        @test maximum(abs.(big.(got) .- big.(L))) / (maximum(abs, L) * eps(real(T))) <= 2 * (n + m)
+    end
 end

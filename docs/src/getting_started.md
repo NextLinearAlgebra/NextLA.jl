@@ -4,26 +4,28 @@ CurrentModule = NextLA
 
 # Getting started
 
-Install NextLA, then follow four short workflows, one for each part of the library: dense matrices,
-mixed precision, tile low-rank and the GPU. Each one chains several routines and ends with a check
-that prints `true`; the CPU ones are run as doctests every time the documentation is built.
+This page shows how to install NextLA and use it. The examples in [Using NextLA](@ref) cover the
+two parts of the library (dense matrices and mixed precision), then show NextLA on
+NVIDIA, AMD, Intel and Apple GPUs.
 
 ## Installation
 
 ```julia
 using Pkg
-Pkg.add("NextLA")                                                # latest registered release
-Pkg.add(url = "https://github.com/NextLinearAlgebra/NextLA.jl")  # development version (main)
+Pkg.add("NextLA")   # latest registered release
+
+# development version (main)
+Pkg.add(url = "https://github.com/NextLinearAlgebra/NextLA.jl")
 ```
 
-NextLA needs Julia 1.10 or later and is tested on 1.10 and nightly. For GPU support, also add the
+NextLA needs Julia 1.10 or later and is tested on 1.10, the latest release and nightly. For GPU support, also add the
 backend package you want: `CUDA`, `AMDGPU`, `oneAPI` or `Metal`. To check an installation, run the
 test suite as described in [Running the tests](dev/testing.md).
 
-In-place routines follow the BLAS/LAPACK argument conventions, including the character flags
-`side`, `uplo`, `trans` and `diag`.
+## Using NextLA
 
-## Usage
+In-place routines (names ending in `!`) overwrite their inputs and follow the BLAS/LAPACK argument
+conventions, including the character flags `side`, `uplo`, `trans` and `diag`.
 
 ### Dense matrices: solve a symmetric positive definite system
 
@@ -31,22 +33,23 @@ In-place routines follow the BLAS/LAPACK argument conventions, including the cha
 calls to [`trsm!`](@ref) solve `S X = B`, and [`gemm!`](@ref) computes the residual.
 
 ```jldoctest
-using NextLA, LinearAlgebra
+using NextLA          # for syrk!, potrf_recursive!, trsm!, gemm!
+using LinearAlgebra   # for I, norm
 
 n = 2048
 A = rand(n, n)
 B = rand(n, 256)
 
-S = Matrix{Float64}(n * I, n, n)
-syrk!('L', 'N', 1.0, A, 1.0, S)          # lower triangle of S = A Aᵀ + n I
-potrf_recursive!(S)                      # Cholesky: L in the lower triangle of S
+S = Matrix{Float64}(n * I, n, n)       # start from n I
+syrk!('L', 'N', 1.0, A, 1.0, S)        # lower triangle: S = A Aᵀ + n I
+potrf_recursive!(S)                    # Cholesky: L in the lower triangle
 
 X = copy(B)
-trsm!('L', 'L', 'N', 'N', 1.0, S, X)     # L Y = B
-trsm!('L', 'L', 'T', 'N', 1.0, S, X)     # Lᵀ X = Y
+trsm!('L', 'L', 'N', 'N', 1.0, S, X)   # solve L Y = B
+trsm!('L', 'L', 'T', 'N', 1.0, S, X)   # solve Lᵀ X = Y
 
-R = copy(B)
-gemm!(R, A * A' + n * I, X; alpha = -1.0, beta = 1.0)   # R = B - (A Aᵀ + n I) X
+R = copy(B)                            # residual R = B - (A Aᵀ + n I) X
+gemm!(R, A * A' + n * I, X; alpha = -1.0, beta = 1.0)
 norm(R) / norm(B) < 1e-10
 
 # output
@@ -54,9 +57,17 @@ norm(R) / norm(B) < 1e-10
 true
 ```
 
-For a general matrix, `lu!(NextLAMatrix{Float64}(A))` gives a pivoted LU that solves with `\`; for
-least squares, the QR kernels `NextLA.geqrt!` and `NextLA.unmqr!` factor `A` and apply `Qᵀ`. The
-[LU](api/dense/lapack/lu.md) and [QR](api/dense/lapack/qr.md) API pages show both.
+The same dense part of NextLA covers other kinds of systems:
+
+- **General square matrix:** [`getrf2!`](@ref) computes an LU factorization with row pivoting,
+  `laswp` applies the same row swaps to `B`, and two calls to [`trsm!`](@ref) solve `A X = B`. See
+  [LU](api/dense/lapack/lu.md).
+- **Least squares:** `NextLA.geqrt!` computes a QR factorization of `A`, `NextLA.unmqr!` applies `Qᵀ`
+  to the right-hand side, and a triangular solve with `R` gives the solution. See
+  [QR](api/dense/lapack/qr.md).
+
+The [Dense matrices](@ref) manual page explains this in detail: which routine to choose, how the
+recursive routines work, and pivoting.
 
 ### Mixed precision: the same solve with fewer bits
 
@@ -65,84 +76,113 @@ least squares, the QR kernels `NextLA.geqrt!` and `NextLA.unmqr!` factor `A` and
 [`unified_rectrxm!`](@ref) solves with the mixed-precision factor.
 
 ```jldoctest
-using NextLA, NextLA.MixedPrecision, LinearAlgebra
+using NextLA                  # for potrf_recursive!, unified_rectrxm!
+using NextLA.MixedPrecision   # for adaptive_precisions, mixed-precision types
+using LinearAlgebra           # for I, norm
 
 n = 2048
 A = rand(n, n)
-S = A * A' + n * I                                 # symmetric positive definite
+S = A * A' + n * I                     # symmetric positive definite
 B = rand(n, 256)
 
+# pick a precision for each block level, store S that way, and factor it
 p = adaptive_precisions(S, DataType[Float16, Float32, Float64], 256, 1e-6)
-M = SymmMixedPrec(S, 'L'; precisions = p)          # off-diagonal blocks in lower precisions
-potrf_recursive!(M)                                # S = L Lᵀ, L stored in M
-L = TriMixedPrec(M)                                # the factor, without copying
+M = SymmMixedPrec(S, 'L'; precisions = p)
+potrf_recursive!(M)                    # S = L Lᵀ, L stored in M
+L = TriMixedPrec(M)                    # the factor, without copying
 
 X = copy(B)
-unified_rectrxm!('L', 'L', 'N', 1.0, 'S', L, X)    # L Y = B
-unified_rectrxm!('L', 'L', 'T', 1.0, 'S', L, X)    # Lᵀ X = Y
-norm(X - S \ B) / norm(S \ B) < 1e-5               # close to the Float64 solve
+unified_rectrxm!('L', 'L', 'N', 1.0, 'S', L, X)   # solve L Y = B
+unified_rectrxm!('L', 'L', 'T', 1.0, 'S', L, X)   # solve Lᵀ X = Y
+norm(S * X - B) / norm(B) < 1e-5       # residual of the solve
 
 # output
 
 true
 ```
 
-### Tile low-rank: compress, then multiply
-
-[`TLRMatrix`](@ref NextLA.TileLowRank.TLRMatrix) stores the off-diagonal tiles as low-rank
-factors, [`ranks`](@ref NextLA.TileLowRank.ranks) shows how much was kept, and `NextLA.gemm!`
-multiplies with the compressed matrix.
-
-```jldoctest
-using NextLA, NextLA.TileLowRank, LinearAlgebra, Random
-Random.seed!(1)                                    # compression is randomized
-
-n = 2048
-A = [1 / (1 + abs(i - j)) for i in 1:n, j in 1:n] + I   # low-rank off-diagonal tiles
-
-T = TLRMatrix(A, 256; maxrank = 64, tol = 1e-8, rel = true)   # 8 × 8 tiles of 256
-stored = sum(ranks(T)) * 2 * 256 + 8 * 256^2       # numbers kept: factors plus dense diagonal
-
-C = zeros(n, n)
-NextLA.gemm!(C, T, A; workspace = gemm_maximum_workspace_bytes(T, T))   # C = A * A
-stored < n^2 / 2 && norm(C - A * A) / norm(A * A) < 1e-7
-
-# output
-
-true
-```
+The [Mixed precision](@ref) manual page explains this in detail: how the matrix is split into
+blocks, how to choose their precisions, and the other mixed-precision routines.
 
 ### On a GPU
 
-Build the matrices on the GPU and call the same routines; dense routines reach the vendor library
-(here cuBLAS and cuSOLVER), and mixed-precision and tile low-rank containers keep their data on the
-device. This
-example is not run when the documentation is built, since the build machine has no GPU.
+Build the matrices on the GPU and call the same routines: NextLA uses the vendor library where it
+wraps one and its own portable kernels otherwise, and mixed-precision matrices keep their data on
+the device.
+
+#### NVIDIA GPUs (CUDA)
 
 ```julia
-using NextLA, NextLA.MixedPrecision, NextLA.TileLowRank, CUDA, LinearAlgebra
+using NextLA          # for potrf_recursive!, trsm!
+using CUDA            # for CUDA.rand
+using LinearAlgebra   # for I
 
 n = 4096
 A = CUDA.rand(Float64, n, n)
-S = A * A' + n * I                                 # on the GPU
+S = A * A' + n * I                     # on the GPU
 B = CUDA.rand(Float64, n, 256)
 
-F = potrf_recursive!(copy(S))                      # Cholesky on the GPU
-X = trsm!('L', 'L', 'N', 'N', 1.0, F, copy(B))     # L Y = B
-trsm!('L', 'L', 'T', 'N', 1.0, F, X)               # Lᵀ X = Y
+F = potrf_recursive!(copy(S))          # Cholesky on the GPU
+X = trsm!('L', 'L', 'N', 'N', 1.0, F, copy(B))   # solve L Y = B
+trsm!('L', 'L', 'T', 'N', 1.0, F, X)             # solve Lᵀ X = Y
+S * X ≈ B                              # output: true
+```
 
-D = CUDA.rand(Float64, n, n) + n * I               # diagonally dominant
-M = FullMixedPrec(D; precisions = DataType[Float16, Float32, Float64])
-lu_recursive!(M)                                   # mixed-precision LU, blocks on the GPU
-G = Array(reconstruct_matrix(M))
+#### AMD GPUs (AMDGPU)
 
-K = CuArray([1 / (1 + abs(i - j)) for i in 1:n, j in 1:n])           # low-rank off-diagonal tiles
-T = TLRMatrix(K, 256; maxrank = 64, tol = 1e-8, rel = true)          # compressed on the GPU
-C = CUDA.zeros(Float64, n, n)
-NextLA.gemm!(C, T, T; workspace = gemm_maximum_workspace_bytes(T, T))   # C = K * K
+```julia
+using NextLA                  # for lu_recursive!, unified_rectrxm!
+using NextLA.MixedPrecision   # for FullMixedPrec
+using AMDGPU                  # for ROCArray
+using LinearAlgebra           # for I, norm
 
-S * X ≈ B && isapprox(UnitLowerTriangular(G) * UpperTriangular(G), Array(D); rtol = 1e-3) &&
-    norm(C - K * K) / norm(K * K) < 1e-6                             # true
+n = 4096
+A = ROCArray(rand(n, n) + n * I)       # diagonally dominant, on the GPU
+B = ROCArray(rand(n, 256))
+
+# A = L U in mixed precision: the off-diagonal blocks are stored in Float32
+M = FullMixedPrec(A; precisions = DataType[Float32, Float64])
+lu_recursive!(M)
+
+X = copy(B)
+unified_rectrxm!('L', 'L', 'N', 'U', 1.0, 'S', M, X)   # solve L Y = B
+unified_rectrxm!('L', 'U', 'N', 'N', 1.0, 'S', M, X)   # solve U X = Y
+norm(A * X - B) / norm(B) < 1e-5       # output: true
+```
+
+#### Intel GPUs (oneAPI)
+
+```julia
+using NextLA          # for trsm!, trmm!
+using oneAPI          # for oneArray
+using LinearAlgebra   # for I
+
+n = 4096
+L = oneArray(rand(Float32, n, n) + n * I)   # only its lower triangle is used
+B = oneArray(rand(Float32, n, 256))
+
+X = copy(B)
+trsm!('L', 'L', 'N', 'N', 1f0, L, X)   # solve L X = B
+Y = copy(X)
+trmm!('L', 'L', 'N', 'N', 1f0, L, Y)   # multiply back: Y = L X
+Y ≈ B                                  # output: true
+```
+
+#### Apple GPUs (Metal)
+
+```julia
+using NextLA          # for unified_rectrxm!
+using Metal           # for MtlArray
+using LinearAlgebra   # for I
+
+n = 4096
+L = MtlArray(rand(Float32, n, n) + n * I)   # Metal GPUs work in Float32
+B = MtlArray(rand(Float32, n, 256))
+
+X = copy(B)
+unified_rectrxm!('L', 'L', 'N', 1f0, 'M', L, X)   # multiply: X = L B
+unified_rectrxm!('L', 'L', 'N', 1f0, 'S', L, X)   # solve L Z = X: back to B
+X ≈ B                                  # output: true
 ```
 
 ## Getting help
@@ -152,9 +192,10 @@ Questions, bug reports and feature requests go to the
 
 ## Where to go next
 
-- [Backends and GPUs](@ref): which routine runs on which backend, and with which element types.
+- [Dense matrices](@ref): choosing a routine, how the recursive routines work, pivoting, tile QR
+  and batched routines.
 - [Mixed precision](@ref): the full guide to `NextLA.MixedPrecision`.
-- [Tile low-rank](@ref): the full guide to `NextLA.TileLowRank`.
+- [Backends and GPUs](@ref): which routine runs on which backend, and with which element types.
 - [Benchmarks](@ref): speed against the vendor libraries.
 - [API reference](api/dense/core.md): every routine, organised like the source; each page ends with
   more worked examples.

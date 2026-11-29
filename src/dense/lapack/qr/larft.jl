@@ -1,48 +1,3 @@
-"""
-    larft!(direct, storev, n, k, v, tau, T_mat)
-
-Form the triangular factor T of a complex block reflector H of order n,
-where H is defined as a product of k elementary reflectors.
-
-The block reflector H has the form:
-H = I - V * T * V^H
-
-where V is n-by-k and contains the elementary reflector vectors, and T is
-the k-by-k upper triangular factor computed by this routine.
-
-Implemented as a KernelAbstractions kernel (single work item), runs on any KA backend
-(CPU, CUDA, ROCm, oneAPI, Metal) without CPU copies.
-
-# Arguments
-- `direct`: Character indicating the order of the elementary reflectors
-  - 'F': H = H(1) H(2) ... H(k) (Forward)  
-  - 'B': H = H(k) ... H(2) H(1) (Backward)
-- `storev`: Character indicating how the reflector vectors are stored in V
-  - 'C': Columnwise storage (V is n-by-k)
-  - 'R': Rowwise storage (V is k-by-n)  
-- `n`: Order of the reflector H
-- `k`: Number of elementary reflectors (order of T)
-- `v`: Matrix containing the elementary reflector vectors
-- `tau`: Array containing the scalar factors of the elementary reflectors
-- `T_mat`: k-by-k matrix where the triangular factor T will be stored
-
-# Algorithm
-The algorithm computes T such that H = I - V * T * V^H where each column
-(or row) of V represents an elementary reflector. The triangular structure
-ensures efficient application of the block reflector.
-
-For forward direction (direct='F'):
-- T[i,i] = tau[i] (diagonal elements)
-- T[j,i] = -tau[i] * V[i,j] * T[j,j:i-1] for j < i (upper triangular part)
-
-For backward direction (direct='B'):
-- T[i,i] = tau[i] (diagonal elements)  
-- T[j,i] = -tau[i] * V[j,i] * T[i+1:j,i] for j > i (lower triangular part)
-
-# Notes
-This is the core computational routine for forming block reflector coefficients.
-The matrix T enables efficient application of multiple reflectors simultaneously.
-"""
 # Kernel: single work item runs full sequential larft loop (no scalar indexing from host)
 # unsafe_indices=true: no @index(Global) needed for single work-item
 @kernel unsafe_indices=true function larft_kernel!(direct::Char, storev::Char, V, tau, T_mat, work, n::Int, k::Int)
@@ -202,6 +157,54 @@ The matrix T enables efficient application of multiple reflectors simultaneously
     end
 end
 
+"""
+    larft!(direct, storev, n, k, v, tau, T_mat)
+
+Form the triangular factor T of a complex block reflector H of order n,
+where H is defined as a product of k elementary reflectors.
+
+The block reflector H has the form:
+H = I - V * T * V^H
+
+where V is n-by-k and contains the elementary reflector vectors, and T is
+the k-by-k triangular factor computed by this routine: upper triangular for
+direct = 'F', lower triangular for direct = 'B'.
+
+Implemented as a KernelAbstractions kernel (single work item), runs on any KA backend
+(CPU, CUDA, ROCm, oneAPI, Metal) without CPU copies.
+
+# Arguments
+- `direct`: Character indicating the order of the elementary reflectors
+  - 'F': H = H(1) H(2) ... H(k) (Forward)  
+  - 'B': H = H(k) ... H(2) H(1) (Backward)
+- `storev`: Character indicating how the reflector vectors are stored in V
+  - 'C': Columnwise storage (V is n-by-k)
+  - 'R': Rowwise storage (V is k-by-n)  
+- `n`: Order of the reflector H
+- `k`: Number of elementary reflectors (order of T)
+- `v`: Matrix containing the elementary reflector vectors
+- `tau`: Array containing the scalar factors of the elementary reflectors
+- `T_mat`: k-by-k matrix where the triangular factor T will be stored
+
+Writes T into `T_mat` and returns `nothing`.
+
+# Algorithm
+The algorithm computes T such that H = I - V * T * V^H where each column
+(or row) of V represents an elementary reflector. The triangular structure
+ensures efficient application of the block reflector.
+
+For forward direction (direct='F'):
+- T[i,i] = tau[i] (diagonal elements)
+- T[j,i] = -tau[i] * V[i,j] * T[j,j:i-1] for j < i (upper triangular part)
+
+For backward direction (direct='B'):
+- T[i,i] = tau[i] (diagonal elements)  
+- T[j,i] = -tau[i] * V[j,i] * T[i+1:j,i] for j > i (lower triangular part)
+
+# Notes
+This is the core computational routine for forming block reflector coefficients.
+The matrix T enables efficient application of multiple reflectors simultaneously.
+"""
 function larft!(direct::Char, storev::Char, n::Integer, k::Integer, V::AbstractMatrix{T}, tau::AbstractVector{T}, T_mat::AbstractMatrix{T}) where {T}
     if n == 0
         return
@@ -213,13 +216,13 @@ function larft!(direct::Char, storev::Char, n::Integer, k::Integer, V::AbstractM
 end
 
 """
-    larft(direct, storev, V, tau) -> T
+    larft!(direct, storev, V, tau, T_mat)
 
 Form the triangular factor T of a complex block reflector H from elementary 
 reflectors and their scalar factors.
 
-This is a high-level interface that automatically determines dimensions and
-allocates the output matrix. The block reflector H has the form:
+This is a high-level interface that determines n and k from the size of V.
+It writes T into `T_mat` and returns `nothing`. The block reflector H has the form:
 H = I - V * T * V^H
 
 # Arguments
@@ -231,14 +234,17 @@ H = I - V * T * V^H
   - 'R': Rowwise storage (V is k-by-n)  
 - `V`: Matrix containing the elementary reflector vectors
 - `tau`: Vector containing scalar factors of the elementary reflectors
+- `T_mat`: k-by-k matrix where the triangular factor T is written
 
 # Returns
-- `T`: k-by-k upper triangular matrix (triangular factor of block reflector)
+- `nothing`. `T_mat` holds T: upper triangular for direct = 'F',
+  lower triangular for direct = 'B'.
 
 # Input Validation  
 - Matrix V and vector tau must have compatible dimensions
 - For 'C' storage: size(V,2) must equal length(tau)
 - For 'R' storage: size(V,1) must equal length(tau)
+- Otherwise throws `ArgumentError`
 
 # Mathematical Background
 The triangular factor T enables efficient block operations. Instead of applying

@@ -1,3 +1,19 @@
+# Float16 squares leave Float16's range (entries below about 2e-4 underflow, column norms above 256
+# overflow), so a Float16 reflector sums its squares in Float32 and rounds β once.
+@inline _hh_acc(::Type{Float16}) = Float32
+@inline _hh_acc(::Type{R}) where {R} = R
+
+# β = -sign(αr) ‖[α; x]‖ from α's parts and ‖x‖² (in the type _hh_acc gives), rounded to αr's type.
+@inline function _hh_beta(alphar::R, alphai::R, xnorm_sq) where {R}
+    W = typeof(xnorm_sq)
+    return R(-copysign(sqrt(W(alphar)^2 + W(alphai)^2 + xnorm_sq), W(alphar)))
+end
+
+# τ = (β - αr)/β and 1/(α - β) for a real reflector, in the type _hh_acc gives: in Float16, |α - β| can
+# exceed floatmax or fall below 1/floatmax.
+@inline _hh_tau(beta::R, alphar::R) where {R} = (W = _hh_acc(R); R((W(beta) - W(alphar)) / W(beta)))
+@inline _hh_rcp(alpha::R, beta::R) where {R} = (W = _hh_acc(R); Base.one(W) / (W(alpha) - W(beta)))
+
 """
     larfg!(n, alpha, x, incx, tau)
 
@@ -14,7 +30,7 @@ and produces [beta; 0] where beta has the same magnitude as the original vector.
 - `n`: Order of the reflector (length of full vector [alpha; x])
 - `alpha`: Scalar element, the first component of the vector
 - `x`: Vector of length n-1, remaining components of the vector  
-- `incx`: Increment for elements of x (typically 1)
+- `incx`: Ignored; all of `x` is used with unit stride (kept for the LAPACK calling sequence)
 - `tau`: Output scalar factor for the reflector
 
 # Returns
@@ -71,9 +87,9 @@ function larfg!(n::Integer, alpha::T, x::AbstractVector{T}, incx::Integer, tau::
         tau = zero0
     else
         # Compute beta = -sign(alphr) * ||[alpha, x]||
-        beta = -copysign(sqrt(alphr^2 + alphi^2 + xnorm^2), alphr)
+        beta = _hh_beta(alphr, alphi, _hh_acc(typeof(alphr))(xnorm)^2)
         # Machine parameters for safe scaling
-        safmin = lamch(eltype(alphr), 'S') / lamch(eltype(alphr), 'E')
+        safmin = lamch(eltype(alphr), 'S') / eltype(alphr)(lamch(eltype(alphr), 'E'))   # lamch 'E' is Float64 for Float16/Float32
         rsafmn = one / safmin
         knt = 0
 
@@ -93,18 +109,18 @@ function larfg!(n::Integer, alpha::T, x::AbstractVector{T}, incx::Integer, tau::
             if T <: Complex
                 alpha = alphr + im * alphi
             end
-            beta = -copysign(sqrt(alphr^2 + alphi^2 + xnorm^2), alphr)
+            beta = _hh_beta(alphr, alphi, _hh_acc(typeof(alphr))(xnorm)^2)
         end
         
         # Compute tau based on number type
         if T <: Complex
             tau = (beta - alphr) / beta - im * alphi / beta 
         else
-            tau = (beta - alphr) / beta
+            tau = _hh_tau(beta, alphr)
         end
         
         # Scale x to form the reflector vector
-        x .*= (one / (alpha - beta))
+        x .*= (T <: Complex ? one / (alpha - beta) : _hh_rcp(alpha, beta))
         
         # Scale beta back if we scaled up
         for j in 1:knt
@@ -118,25 +134,24 @@ function larfg!(n::Integer, alpha::T, x::AbstractVector{T}, incx::Integer, tau::
 end
 
 """
-    larfg!(x) -> (alpha, tau, x_updated)
+    larfg!(alpha, x, incx, tau) -> (alpha, tau)
 
-Generate an elementary reflector H such that H * x produces a vector
-with all but the first element equal to zero.
+Generate an elementary reflector H such that H * [alpha; x] = [beta; 0].
 
-This is a high-level interface to the elementary reflector generation routine.
-Given a vector x, it computes a Householder reflector H = I - tau * v * v^H
-that zeros out all but the first component.
+This is a short form of `larfg!(n, alpha, x, incx, tau)` with `n = length(x) + 1`.
+It computes a Householder reflector H = I - tau * v * v^H with v = [1; x_out].
 
 # Arguments
-- `x`: Vector to be transformed (will be modified in-place)
+- `alpha`: First component of the vector
+- `x`: Remaining components; overwritten with v[2:end]
+- `incx`: Ignored; all of `x` is used with unit stride
+- `tau`: Input scalar; its value is not used
 
 # Returns  
-- `alpha`: The resulting first component (beta)
+- `alpha`: The new first component (beta)
 - `tau`: Scalar factor of the elementary reflector
-- `x_updated`: The updated vector with first component as alpha, rest as reflector vector
 
-# Input Validation
-- Vector must have at least one element
+If `x` is empty, `alpha` is returned unchanged and `tau` is zero.
 
 # Examples
 ```jldoctest
@@ -151,8 +166,9 @@ true
 ```
 
 # Mathematical Background
-Creates H such that H * x = [||x||; 0; 0; ...] where the sign is chosen
-to avoid cancellation. The reflector vector is stored in x_new[2:end].
+Creates H such that H * [alpha; x] = [beta; 0; 0; ...] with
+beta = -sign(real(alpha)) * ||[alpha; x]||. The sign is chosen to avoid
+cancellation. On return, `x` holds v[2:end].
 """
 function larfg!(alpha::T, x::AbstractVector{T}, incx::Integer, tau::T) where {T}
     n = length(x) + 1

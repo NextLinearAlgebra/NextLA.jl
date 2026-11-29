@@ -1,180 +1,64 @@
+# pamm! (src/dense/lapack/qr/pamm.jl): W = A1 + op(V) A2 or A2 = A2 - op(V) W, the products inside parfb!.
+
+test_params(m = "rows of A2", n = "columns of A1 and A2", k = "number of reflectors")   # the number options it takes (--params)
+
+# op(V) and the side it multiplies on, per PLASMA core_zpamm: Vᴴ or V by side and storage, for 'W'; the other for 'A'.
+_pamm_opV(op, side, storev, V) = ((side == 'L') == (storev == 'C')) == (op == 'W') ? V' : V
+
 for (backend_name, ArrayType, synchronize) in available_backends()
     @testset "PAMM [$backend_name]" begin
-        @testset "W op — left, column, forward" begin
-            @testset "$T" for T in (ComplexF32, ComplexF64)
-                rtol = test_rtol(T)
-                m, n, k, l = 40, 30, 20, 10
-
-                A1 = ArrayType(copy(rand(T, k, n)))
-                A2 = ArrayType(copy(rand(T, m, n)))
-                V = ArrayType(copy(rand(T, m, k)))
-                W = ArrayType(zeros(T, k, n))
-
-                NextLA.pamm!('W', 'L', 'C', 'F', m, n, k, l, A1, A2, V, W)
-                synchronize(W)
-
-                @test all(isfinite.(Array(W)))
-                @test !isapprox(Array(W), zeros(T, k, n), rtol=rtol)
+        # Every op, side, storage and direction (l = 0; the pentagonal l > 0 is checked through parfb!).
+        @testset "$T, op=$op, $side$storev$direct" for T in backend_types(ArrayType, (Float16, TEST_TYPES...)), op in ('W', 'A'), side in test_flags(:side, ('L', 'R')),
+                storev in ('C', 'R'), direct in ('F', 'B')
+            T === Float16 && backend_name != "CPU" && VERSION >= v"1.11" && continue   # below
+            for (k, m, n) in test_cases((:k, :m, :n), ((1, 1, 1), (4, 7, 5), (8, 20, 13)))
+                V = randn(T, storev == 'C' ? (m, k) : (k, m))
+                A1, A2, W0 = side == 'L' ? (randn(T, k, n), randn(T, m, n), randn(T, k, n)) : (randn(T, n, k), randn(T, n, m), randn(T, n, k))
+                a1, a2, w = ArrayType(copy(A1)), ArrayType(copy(A2)), ArrayType(copy(W0))
+                NextLA.pamm!(op, side, storev, direct, size(A2)..., k, 0, a1, a2, ArrayType(V), w)
+                synchronize(w)
+                P = big.(_pamm_opV(op, side, storev, V))
+                B, X, Y = op == 'W' ? (big.(A1), P, big.(A2)) : (big.(A2), P, big.(W0))
+                exact = op == 'W' ? (side == 'L' ? B + X * Y : B + Y * X) : (side == 'L' ? B - X * Y : B - Y * X)
+                gauge = abs.(B) .+ (side == 'L' ? abs.(X) * abs.(Y) : abs.(Y) * abs.(X))
+                got = big.(Array(op == 'W' ? w : a2))
+                @test Float64(maximum(abs.(got .- exact) ./ gauge)) / eps(real(T)) <= k + 2
             end
         end
 
-        @testset "A op — left, column, forward" begin
-            @testset "$T" for T in (ComplexF32, ComplexF64)
-                rtol = test_rtol(T)
-                m, n, k, l = 40, 30, 20, 10
+        # Float16 on a GPU from Julia 1.11 falls back to scalar indexing (source issue B40; 1.10 works).
+        (backend_name == "CPU" || VERSION < v"1.11") || @testset "Float16" begin
+            ok = try
+                for op in ('W', 'A'), side in test_flags(:side, ('L', 'R')), storev in ('C', 'R')
+                    V = ArrayType(randn(Float16, storev == 'C' ? (7, 4) : (4, 7)))
+                    A1, A2, W = side == 'L' ? (randn(Float16, 4, 5), randn(Float16, 7, 5), randn(Float16, 4, 5)) :
+                                              (randn(Float16, 5, 4), randn(Float16, 5, 7), randn(Float16, 5, 4))
+                    NextLA.pamm!(op, side, storev, 'F', size(A2)..., 4, 0, ArrayType(A1), ArrayType(A2), V, ArrayType(W))
+                end
+                true
+            catch
+                false
+            end
+            @test_broken ok
+        end
 
-                A1 = ArrayType(copy(rand(T, k, n)))
-                A2 = ArrayType(copy(rand(T, m, n)))
-                A2_orig = copy(A2)
-                V = ArrayType(copy(rand(T, m, k)))
-                W = ArrayType(copy(rand(T, k, n)))
-
-                NextLA.pamm!('A', 'L', 'C', 'F', m, n, k, l, A1, A2, V, W)
-                synchronize(A2)
-
-                @test all(isfinite.(Array(A2)))
-                @test !isapprox(Array(A2), Array(A2_orig), rtol=rtol)
+        @testset "m, n or k = 0 leave W" begin
+            T = supports_float64(ArrayType) ? Float64 : Float32
+            A1, A2, V = ArrayType(rand(T, 5, 5)), ArrayType(rand(T, 10, 5)), ArrayType(rand(T, 10, 5))
+            W0 = rand(T, 5, 5)
+            for (m, n, k) in ((0, 5, 5), (10, 0, 5), (10, 5, 0))
+                W = ArrayType(copy(W0))
+                NextLA.pamm!('W', 'L', 'C', 'F', m, n, k, 3, A1, A2, V, W)
+                @test Array(W) == W0
             end
         end
 
-        @testset "W op — right, column, forward" begin
-            @testset "$T" for T in (ComplexF32, ComplexF64)
-                m, n, k, l = 30, 40, 20, 10
-
-                A1 = ArrayType(copy(rand(T, m, k)))
-                A2 = ArrayType(copy(rand(T, m, n)))
-                V = ArrayType(copy(rand(T, n, k)))
-                W = ArrayType(copy(rand(T, m, k)))
-
-                NextLA.pamm!('W', 'R', 'C', 'F', m, n, k, l, A1, A2, V, W)
-                synchronize(W)
-
-                @test all(isfinite.(Array(W)))
+        @testset "bad flags and negative sizes are refused" begin
+            Z = ArrayType(zeros(supports_float64(ArrayType) ? Float64 : Float32, 4, 4))
+            for args in (('X', 'L', 'C', 'F', 4, 4, 4, 0), ('W', 'X', 'C', 'F', 4, 4, 4, 0), ('W', 'L', 'X', 'F', 4, 4, 4, 0),
+                         ('W', 'L', 'C', 'X', 4, 4, 4, 0), ('W', 'L', 'C', 'F', -1, 4, 4, 0), ('W', 'L', 'C', 'F', 4, 4, 4, -1))
+                @test_throws ArgumentError NextLA.pamm!(args..., Z, Z, Z, Z)
             end
-        end
-
-        @testset "W op — left, column, backward" begin
-            @testset "$T" for T in (ComplexF32, ComplexF64)
-                m, n, k, l = 40, 30, 20, 10
-
-                A1 = ArrayType(copy(rand(T, k, n)))
-                A2 = ArrayType(copy(rand(T, m, n)))
-                V = ArrayType(copy(rand(T, m, k)))
-                W = ArrayType(copy(rand(T, k, n)))
-
-                NextLA.pamm!('W', 'L', 'C', 'B', m, n, k, l, A1, A2, V, W)
-                synchronize(W)
-
-                @test all(isfinite.(Array(W)))
-            end
-        end
-
-        @testset "W op — left, row, forward" begin
-            @testset "$T" for T in (ComplexF32, ComplexF64)
-                m, n, k, l = 40, 30, 20, 10
-
-                A1 = ArrayType(copy(rand(T, k, n)))
-                A2 = ArrayType(copy(rand(T, m, n)))
-                V = ArrayType(copy(rand(T, k, m)))
-                W = ArrayType(copy(rand(T, k, n)))
-
-                NextLA.pamm!('W', 'L', 'R', 'F', m, n, k, l, A1, A2, V, W)
-                synchronize(W)
-
-                @test all(isfinite.(Array(W)))
-            end
-        end
-
-        @testset "Quick return for zero dims" begin
-            T = ComplexF64
-            A1 = ArrayType(copy(rand(T, 5, 5)))
-            A2 = ArrayType(copy(rand(T, 10, 5)))
-            V = ArrayType(copy(rand(T, 10, 5)))
-            W = ArrayType(copy(rand(T, 5, 5)))
-            W_orig = copy(W)
-
-            NextLA.pamm!('W', 'L', 'C', 'F', 0, 5, 5, 3, A1, A2, V, W)
-            synchronize(W)
-            @test Array(W) == Array(W_orig)
-
-            W_orig2 = copy(W)
-            NextLA.pamm!('W', 'L', 'C', 'F', 10, 0, 5, 3, A1, A2, V, W)
-            synchronize(W)
-            @test Array(W) == Array(W_orig2)
-
-            W_orig3 = copy(W)
-            NextLA.pamm!('W', 'L', 'C', 'F', 10, 5, 0, 3, A1, A2, V, W)
-            synchronize(W)
-            @test Array(W) == Array(W_orig3)
-        end
-
-        @testset "W then A consistency" begin
-            @testset "$T" for T in (ComplexF32, ComplexF64)
-                rtol = test_rtol(T)
-                m, n, k, l = 40, 30, 20, 10
-
-                A1 = ArrayType(copy(rand(T, k, n)))
-                A2 = ArrayType(copy(rand(T, m, n)))
-                V = ArrayType(copy(rand(T, m, k)))
-                W = ArrayType(zeros(T, k, n))
-
-                NextLA.pamm!('W', 'L', 'C', 'F', m, n, k, l, A1, A2, V, W)
-                synchronize(W)
-                @test all(isfinite.(Array(W)))
-
-                A2_before = copy(A2)
-                NextLA.pamm!('A', 'L', 'C', 'F', m, n, k, l, A1, A2, V, W)
-                synchronize(A2)
-                @test all(isfinite.(Array(A2)))
-                @test !isapprox(Array(A2), Array(A2_before), rtol=rtol)
-            end
-        end
-
-        @testset "Different sizes" begin
-            T = ComplexF64
-            for (m, n, k, l) in [(10, 8, 5, 3), (25, 20, 12, 8), (50, 40, 25, 15)]
-                A1 = ArrayType(copy(rand(T, k, n)))
-                A2 = ArrayType(copy(rand(T, m, n)))
-                V = ArrayType(copy(rand(T, m, k)))
-                W = ArrayType(zeros(T, k, n))
-
-                NextLA.pamm!('W', 'L', 'C', 'F', m, n, k, l, A1, A2, V, W)
-                synchronize(W)
-                @test all(isfinite.(Array(W)))
-                @test size(W) == (k, n)
-            end
-        end
-
-        @testset "Deterministic" begin
-            Random.seed!(42)
-            T = ComplexF64
-            m, n, k, l = 20, 15, 10, 5
-            A1 = ArrayType(copy(rand(T, k, n)))
-            A2 = ArrayType(copy(rand(T, m, n)))
-            V = ArrayType(copy(rand(T, m, k)))
-            W1 = ArrayType(zeros(T, k, n))
-            NextLA.pamm!('W', 'L', 'C', 'F', m, n, k, l, A1, A2, V, W1)
-            synchronize(W1)
-
-            W2 = ArrayType(zeros(T, k, n))
-            NextLA.pamm!('W', 'L', 'C', 'F', m, n, k, l, A1, A2, V, W2)
-            synchronize(W2)
-            @test Array(W1) == Array(W2)
         end
     end
-end
-
-@testset "PAMM Error handling" begin
-    T = ComplexF64
-    A1 = zeros(T, 5, 5)
-    A2 = zeros(T, 10, 5)
-    V = zeros(T, 10, 5)
-    W = zeros(T, 5, 5)
-
-    @test_throws ArgumentError NextLA.pamm!('X', 'L', 'C', 'F', 10, 5, 5, 3, A1, A2, V, W)
-    @test_throws ArgumentError NextLA.pamm!('W', 'X', 'C', 'F', 10, 5, 5, 3, A1, A2, V, W)
-    @test_throws ArgumentError NextLA.pamm!('W', 'L', 'X', 'F', 10, 5, 5, 3, A1, A2, V, W)
-    @test_throws ArgumentError NextLA.pamm!('W', 'L', 'C', 'X', 10, 5, 5, 3, A1, A2, V, W)
-    @test_throws ArgumentError NextLA.pamm!('W', 'L', 'C', 'F', -1, 5, 5, 3, A1, A2, V, W)
-    @test_throws ArgumentError NextLA.pamm!('W', 'L', 'C', 'F', 10, -1, 5, 3, A1, A2, V, W)
 end

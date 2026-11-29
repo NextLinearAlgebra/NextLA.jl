@@ -9,8 +9,7 @@ import LinearAlgebra: BLAS, LAPACK
 import LinearAlgebra.BLAS: @blasfunc
 using Random: Random
 using KernelAbstractions
-# @unroll: chol_kernel_register! unrolls over its register strip. TileLowRank
-# imports it separately, being its own module.
+# @unroll: chol_kernel_register! unrolls over its register strip.
 using KernelAbstractions.Extras: @unroll
 
 # BFloat16s.jl's BFloat16: Core.BFloat16 with its conversions and arithmetic from Julia
@@ -75,7 +74,6 @@ end
 
 @inline _rec_split(n::Integer) = ispow2(n) ? n ÷ 2 : prevpow(2, n)
 
-include("streams.jl")
 include("dense/core/NextLAMatrix.jl")
 include("dense/blas/gemm/gemm.jl")
 include("dense/blas/trsm/trsm.jl")
@@ -87,6 +85,5 @@ include("dense/lapack/cholesky/cholesky.jl")
 include("dense/lapack/qr/qr.jl")
 include("dense/lapack/rotations/rotations.jl")
 include("mxp/core/mxp.jl")
-include("tlr/core/tlr.jl")
 
 end

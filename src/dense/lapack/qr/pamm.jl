@@ -6,14 +6,14 @@ Parallel matrix multiplication kernel for block reflector applications.
 This routine performs specialized matrix operations needed in blocked orthogonal
 factorizations. It computes either:
 - W = A1 + op(V) * A2 (when op='W')
-- A2 = A2 + op(V) * W (when op='A')
+- A2 = A2 - op(V) * W (when op='A')
 
 where op(V) is V, V^H, V^T depending on the storage and direction parameters.
 
 # Arguments
 - `op`: Operation type
   - 'W': Compute W = A1 + op(V) * A2 or W = A1 + A2 * op(V)
-  - 'A': Update A2 = A2 + op(V) * W or A2 = A2 + W * op(V)
+  - 'A': Update A2 = A2 - op(V) * W or A2 = A2 - W * op(V)
 - `side`: Which side V is applied
   - 'L': Left multiplication (op(V) * A2)
   - 'R': Right multiplication (A2 * op(V))
@@ -481,42 +481,3 @@ function pamm_a!(left::Bool, colmajor::Bool, forward::Bool, m::Integer, n::Integ
             end
         end
 end
-
-"""
-    pamm(op, side, storev, direct, A1, A2, V) -> (A1, A2)
-
-Performs panel matrix multiplication with automatic workspace allocation.
-This is a simplified interface that automatically computes required parameters.
-
-# Arguments
-- 'op': operation type
-    - 'W': compute workspace
-    - 'A': apply operation
-- 'side': 
-    - 'L' : apply from the left
-    - 'R' : apply from the right
-- 'storev': indicates how the vectors are stored
-    - 'C' : columnwise
-    - 'R' : rowwise
-- 'direct': indicates direction
-    - 'F' : forward
-    - 'B' : backward
-- 'A1': first matrix to be updated
-- 'A2': second matrix to be updated
-- 'V': matrix containing the vectors
-
-# Returns
-- Updated A1 and A2 matrices
-"""
-function pamm!(op::Char, side::Char, storev::Char, direct::Char, A1::AbstractMatrix{T}, A2::AbstractMatrix{T}, V::AbstractMatrix{T}) where {T}
-    # Determine dimensions
-    m, k = size(A1)
-    n = size(A2, 2)
-    l = n
-
-    W = similar(A1, m, k)
-    
-    # Call the underlying kernel
-    pamm(op, side, storev, direct, m, n, k, l, A1, A2, V, W)
-end
-

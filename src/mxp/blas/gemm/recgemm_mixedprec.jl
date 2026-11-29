@@ -1,5 +1,22 @@
 const RECGEMM_PARALLEL_THRESHOLD = 512
 
+# The checks recgemm! makes before it changes C: matching sizes, and A, B and C on one backend.
+function _recgemm_check(A, B, C::FullMixedPrec)
+    n = size(C, 1)
+    size(A, 1) == n && size(B, 2) == n && size(A, 2) == size(B, 1) ||
+        throw(DimensionMismatch("A must be $n×k and B k×$n, for C $n×$n; got A $(size(A, 1))×$(size(A, 2)) and B $(size(B, 1))×$(size(B, 2))"))
+    backend = get_backend(C.Base !== nothing ? C.Base : C.A21)
+    get_backend(A) == backend && get_backend(B) == backend ||
+        throw(ArgumentError("recgemm!: A, B and C must be on one backend; got $(get_backend(A)), $(get_backend(B)) and $backend"))
+    return nothing
+end
+
+
+# The block GEMMs need strided operands: one whose strides are missing or throw (Diagonal, Symmetric,
+# sparse, a view of one, ...) is copied to a dense matrix on its backend, before C is changed.
+_recgemm_strided(X) = applicable(strides, X) && try strides(X); true catch e; e isa Union{MethodError, ArgumentError} || rethrow(); false end
+_recgemm_dense(X::AbstractMatrix) = _recgemm_strided(X) ? X : (allocate(get_backend(X), eltype(X), size(X)) .= X)
+
 """
     recgemm!(alpha, A, B, beta, C::FullMixedPrec;
              parallel=size(C, 1) > RECGEMM_PARALLEL_THRESHOLD) -> C
@@ -12,7 +29,13 @@ updated by a GEMM and diagonal blocks recursively. A block stored with a scale f
 holds `C / s`, so its update uses `alpha / s`. An off-diagonal block with less range than
 `Float32` is updated in a `Float32` copy and stored back with its scale raised when the update
 took it past `floatmax` of its type; a leaf keeps its scale. With `parallel`, the four
-quadrant updates of the top level run on separate threads.
+quadrant updates of the top level run as concurrent tasks (`@async`): on a GPU each task has its
+own stream, so their kernels can overlap; on the CPU they take turns and leave the cores to BLAS.
+
+`C` is the container itself: its `transpose` throws an `ArgumentError` (for `Cᵀ`, pass the
+transposed operands into `C`). An `A` or `B` without strides (`Diagonal`, `Symmetric`, a
+triangular wrapper, sparse, ...) is first copied to a dense matrix on its backend. Operands on
+another backend than `C` throw an `ArgumentError`.
 
 # Examples
 ```jldoctest
@@ -30,9 +53,9 @@ true
 """
 function recgemm!(alpha, A::AbstractMatrix, B::AbstractMatrix, beta, C::FullMixedPrec;
                   parallel::Bool=(size(C, 1) > RECGEMM_PARALLEL_THRESHOLD))
+    _recgemm_check(A, B, C)
+    A, B = _recgemm_dense(A), _recgemm_dense(B)
     n = size(C, 1)
-    size(A, 1) == n && size(B, 2) == n && size(A, 2) == size(B, 1) ||
-        throw(DimensionMismatch("A must be $n×k and B k×$n, for C $n×$n"))
 
     if C.Base !== nothing
         _gemm_dispatch!(alpha / C.Base_scale, A, B, beta, C.Base)
@@ -61,10 +84,10 @@ function recgemm!(alpha, A::AbstractMatrix, B::AbstractMatrix, beta, C::FullMixe
 
     if parallel
         @sync begin
-            Threads.@spawn recgemm!(alpha, A1, B1, beta, C.A11; parallel=false)
-            Threads.@spawn update12()
-            Threads.@spawn update21()
-            Threads.@spawn recgemm!(alpha, A2, B2, beta, C.A22; parallel=false)
+            @async recgemm!(alpha, A1, B1, beta, C.A11; parallel=false)
+            @async update12()
+            @async update21()
+            @async recgemm!(alpha, A2, B2, beta, C.A22; parallel=false)
         end
     else
         recgemm!(alpha, A1, B1, beta, C.A11; parallel=false)
@@ -74,3 +97,8 @@ function recgemm!(alpha, A::AbstractMatrix, B::AbstractMatrix, beta, C::FullMixe
     end
     return C
 end
+
+# Cᵀ = alpha * A * B + beta * Cᵀ is C = alpha * Bᵀ * Aᵀ + beta * C: the container is passed, not its transpose.
+recgemm!(alpha, A::AbstractMatrix, B::AbstractMatrix, beta, C::TransposedMixedPrec; parallel::Bool=false) =
+    throw(ArgumentError("recgemm!: C must be the container itself, not its transpose; for Cᵀ use " *
+                        "recgemm!(alpha, copy(transpose(B)), copy(transpose(A)), beta, C)"))

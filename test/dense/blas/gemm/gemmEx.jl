@@ -1,15 +1,26 @@
-# gemmEx! across backends.
-#
-# gemmEx! is the mixed-storage entry point: A, B and C may each have their own
-# element type, and the accumulation happens in compute_type. On CUDA and
-# AMDGPU that is a vendor GEMMEx call. On the CPU there is no such primitive, so
-# a triple BLAS accepts goes to BLAS.gemm! and everything else is accumulated in
-# compute_type and rounded once on store -- the same operation, not the same
-# speed. oneAPI and Metal have no gemmEx!: it throws there for every signature.
-#
-# The reference is always computed in double precision and compared against,
-# rather than in the storage type, so a wrong accumulation order shows up
-# instead of being hidden by the rounding it causes.
+# gemmEx! (src/dense/blas/gemm/gemmEx.jl): mixed-storage GEMM on every backend (B16 untested).
+
+test_params(m = "rows of C", n = "columns of C", k = "inner dimension")   # the number options it takes (--params)
+
+# gemm_ratio against a Float64 reference, for sizes where BigFloat is too slow.
+function _gx_ratio64(C, ta, tb, α, A, B, β, C0; eps)
+    opA, opB, C0h = _test_op(Float64.(Array(A)), ta), _test_op(Float64.(Array(B)), tb), Float64.(Array(C0))
+    exact = Float64(α) .* (opA * opB) .+ Float64(β) .* C0h
+    gauge = abs(Float64(α)) .* (abs.(opA) * abs.(opB)) .+ abs(Float64(β)) .* abs.(C0h)
+    return maximum(_elem_ratio.(abs.(Float64.(Array(C)) .- exact), gauge); init=0.0) / eps
+end
+
+# gemm_ratio (BigFloat) on the top-left 4x4 block of C: for Float64 data the Float64 reference is the same dgemm as the CPU path.
+function _gx_block(C, ta, tb, α, A, B, β, C0; eps)
+    r, c = 1:min(4, size(C0, 1)), 1:min(4, size(C0, 2))
+    return gemm_ratio(Array(C)[r, c], ta, tb, α, ta == 'N' ? A[r, :] : A[:, r], tb == 'N' ? B[:, c] : B[c, :], β, C0[r, c]; eps)
+end
+
+# Long sums: the element ratio grows like sqrt(n) (probabilistic bound λ√n·u, Higham & Mary 2019), so the bound does too.
+_gx_bound(n) = BLAS_TEST_THRESHOLD * max(1, sqrt(n / 256))
+
+# q in each position of p + q - p: |p| = 1.5 * 2^e absorbs q in a narrow sum taken in any order, in two rows at least.
+_gx_absorb(p, q) = Float16[q p -p; p q -p; p -p q]
 
 for (backend_name, ArrayType, synchronize) in available_backends()
     if !(backend_name in ("CPU", "CUDA", "AMDGPU"))
@@ -20,129 +31,178 @@ for (backend_name, ArrayType, synchronize) in available_backends()
         end
         continue
     end
-    # Local to the loop, not top level: these are this file's reference
-    # arithmetic, not names the library gains, and the review pages read an
-    # unindented definition in a test file as a contribution.
-    _ex_op(M, t::Char) = t == 'N' ? M : (t == 'C' ? adjoint(M) : transpose(M))
-    _ex_refr(transA, transB, alpha, A, B, beta, C) =
-        alpha .* (_ex_op(Float64.(A), transA) * _ex_op(Float64.(B), transB)) .+
-        beta .* Float64.(C)
-
     @testset "GEMMEX [$backend_name]" begin
 
-        # Every backend supports the same-type BLAS-shaped case.
-        @testset "same type $T" for T in (Float32, Float64)
-            rtol = test_rtol(T)
+        # Same-type case on every backend: every type, nine transpose pairs, mixed signs, k from 5 to 64.
+        @testset "same type $T, trans $ta$tb, m=$m n=$n k=$k" for T in backend_types(ArrayType, (TEST_TYPES..., Float16)),
+                ta in test_flags(:trans, ('N', 'T', 'C')), tb in test_flags(:trans, ('N', 'T', 'C')),
+                (m, n, k) in test_cases((:m, :n, :k), ((16, 16, 16), (32, 16, 8), (17, 9, 5), (16, 16, 64)))
+            A = ta == 'N' ? rand(T, m, k) .- T(0.5) : rand(T, k, m) .- T(0.5)
+            B = tb == 'N' ? rand(T, k, n) .- T(0.5) : rand(T, n, k) .- T(0.5)
+            C0 = rand(T, m, n) .- T(0.5)
+            alpha, beta = T(1.5), T(-0.5)
+            Cd = ArrayType(copy(C0))
+            NextLA.gemmEx!(ta, tb, alpha, ArrayType(A), ArrayType(B), beta, Cd)
+            synchronize(Cd)
+            @test gemm_ratio(Cd, ta, tb, alpha, A, B, beta, C0; eps=gemm_eps(T, T)) <= BLAS_TEST_THRESHOLD
+        end
 
-            @testset "trans $ta$tb, n=$n k=$k m=$m" for
-                    (ta, tb) in (('N', 'N'), ('T', 'N'), ('N', 'T'), ('T', 'T')),
-                    (n, k, m) in ((16, 16, 16), (32, 16, 8), (17, 9, 5))
+        # Lowercase flags mean the same as uppercase on every path (BLAS takes either case).
+        @testset "lowercase flags, $T" for T in backend_types(ArrayType, (Float16, Float32, Float64))
+            A, B, C0 = rand(T, 9, 7) .- T(0.5), rand(T, 5, 7) .- T(0.5), rand(T, 9, 5) .- T(0.5)
+            lo, up = ArrayType(copy(C0)), ArrayType(copy(C0))
+            NextLA.gemmEx!('n', 't', T(1.5), ArrayType(A), ArrayType(B), T(-0.5), lo)
+            NextLA.gemmEx!('N', 'T', T(1.5), ArrayType(A), ArrayType(B), T(-0.5), up)
+            @test Array(lo) == Array(up)
+        end
 
-                A = ta == 'N' ? rand(T, n, k) : rand(T, k, n)
-                B = tb == 'N' ? rand(T, k, m) : rand(T, m, k)
-                C0 = rand(T, n, m)
-                alpha, beta = T(2), T(3)
-                expected = _ex_refr(ta, tb, 2.0, A, B, 3.0, C0)
+        @testset "alpha=0 scales C only, $T" for T in backend_types(ArrayType, (TEST_TYPES..., Float16))
+            n = 8
+            A, B, C0 = rand(T, n, n), rand(T, n, n), rand(T, n, n)
+            Cd = ArrayType(copy(C0))
+            NextLA.gemmEx!('N', 'N', zero(T), ArrayType(A), ArrayType(B), T(2), Cd)
+            synchronize(Cd)
+            @test Array(Cd) == 2 .* C0
+        end
 
-                Ad, Bd = ArrayType(copy(A)), ArrayType(copy(B))
-                Cd = ArrayType(copy(C0))
-                NextLA.gemmEx!(ta, tb, alpha, Ad, Bd, beta, Cd)
-                synchronize(Cd)
-                @test Array(Cd) ≈ expected rtol=rtol
-            end
+        # beta = 0: C is not read, so a NaN already in it does not reach the result.
+        @testset "beta=0 overwrites C, NaN in it ignored, $T" for T in backend_types(ArrayType, (TEST_TYPES..., Float16))
+            n = 8
+            A, B = rand(T, n, n), rand(T, n, n)
+            Cd = ArrayType(fill(T(NaN), n, n))
+            NextLA.gemmEx!('N', 'N', one(T), ArrayType(A), ArrayType(B), zero(T), Cd)
+            synchronize(Cd)
+            @test gemm_ratio(Cd, 'N', 'N', one(T), A, B, zero(T), zeros(T, n, n); eps=gemm_eps(T, T)) <= BLAS_TEST_THRESHOLD
+        end
 
-            @testset "alpha=0 scales C only" begin
-                n = 8
-                A, B, C0 = rand(T, n, n), rand(T, n, n), rand(T, n, n)
-                Cd = ArrayType(copy(C0))
-                NextLA.gemmEx!('N', 'N', zero(T), ArrayType(A), ArrayType(B), T(2), Cd)
-                synchronize(Cd)
-                @test Array(Cd) ≈ 2 .* C0 rtol=rtol
-            end
-
-            @testset "beta=0 overwrites C" begin
-                n = 8
-                A, B = rand(T, n, n), rand(T, n, n)
-                Cd = ArrayType(fill(T(99), n, n))
-                NextLA.gemmEx!('N', 'N', one(T), ArrayType(A), ArrayType(B), zero(T), Cd)
-                synchronize(Cd)
-                @test Array(Cd) ≈ Float64.(A) * Float64.(B) rtol=rtol
+        # Empty, 1x1 and thin shapes; k = 0 leaves exactly beta C.
+        @testset "edge $T, trans $ta$tb, m=$m n=$n k=$k" for T in backend_types(ArrayType, (Float16, Float32, Float64)),
+                ta in test_flags(:trans, ('N', 'T', 'C')), tb in test_flags(:trans, ('N', 'T', 'C')),
+                (m, n, k) in ((1, 1, 1), (2, 1, 2), (0, 3, 2), (3, 0, 2), (2, 2, 0))
+            A = ta == 'N' ? rand(T, m, k) .- T(0.5) : rand(T, k, m) .- T(0.5)
+            B = tb == 'N' ? rand(T, k, n) .- T(0.5) : rand(T, n, k) .- T(0.5)
+            C0 = rand(T, m, n) .- T(0.5)
+            Cd = ArrayType(copy(C0))
+            NextLA.gemmEx!(ta, tb, T(1.5), ArrayType(A), ArrayType(B), T(0.5), Cd)
+            synchronize(Cd)
+            @test size(Cd) == (m, n)
+            if k == 0
+                @test Array(Cd) == T(0.5) .* C0
+            else
+                @test gemm_ratio(Cd, ta, tb, 1.5, A, B, 0.5, C0; eps=gemm_eps(T, T)) <= BLAS_TEST_THRESHOLD
             end
         end
 
-        # 'C' is the adjoint and must not be collapsed into 'T'. TLR passes
-        # adjoint_blas_char(T), which is 'C' exactly where the two differ.
-        @testset "adjoint is not transpose" begin
+        # Blocks of larger parents as A and B (leading dimension > rows), as recgemm! passes them; Float16 computes in Float32 as there.
+        @testset "block views as A and B, $T, $ta$tb" for T in backend_types(ArrayType, (Float16, Float32, Float64)),
+                ta in test_flags(:trans, ('N', 'T', 'C')), tb in test_flags(:trans, ('N', 'T', 'C'))
+            m, n, k = 9, 7, 5
+            PA, PB, C0 = rand(T, 20, 20) .- T(0.5), rand(T, 20, 20) .- T(0.5), rand(T, m, n) .- T(0.5)
+            ia, ja = ta == 'N' ? (3:2+m, 4:3+k) : (3:2+k, 4:3+m)
+            ib, jb = tb == 'N' ? (5:4+k, 2:1+n) : (5:4+n, 2:1+k)
+            Cd = ArrayType(copy(C0))
+            NextLA.gemmEx!(ta, tb, 1.5, view(ArrayType(PA), ia, ja), view(ArrayType(PB), ib, jb), -0.5, Cd;
+                           compute_type=T === Float16 ? Float32 : T)
+            synchronize(Cd)
+            @test gemm_ratio(Cd, ta, tb, 1.5, PA[ia, ja], PB[ib, jb], -0.5, C0; eps=gemm_eps(T, T)) <= BLAS_TEST_THRESHOLD
+        end
+
+        # The callers' update C - A B (untyped -1.0, 1.0) into a nonzero C: recgemm! ('N','N') and recsyrk! ('N','T').
+        @testset "C - A B, $TA -> $TC, compute $W, $ta$tb" for (TA, TC, W) in ((Float16, Float16, Float32), (Float16, Float32, Float32),
+                                                                             (Float32, Float32, Float32), (Float64, Float64, Float64)),
+                (ta, tb) in (('N', 'N'), ('N', 'T'))
+            length(backend_types(ArrayType, unique((TA, TC)))) == length(unique((TA, TC))) || continue
+            m, n, k = 24, 17, 40
+            A = rand(TA, m, k) .- TA(0.5)
+            B = tb == 'N' ? rand(TA, k, n) .- TA(0.5) : rand(TA, n, k) .- TA(0.5)
+            C0 = rand(TC, m, n) .- TC(0.5)
+            Cd = ArrayType(copy(C0))
+            NextLA.gemmEx!(ta, tb, -1.0, ArrayType(A), ArrayType(B), 1.0, Cd; compute_type=W)
+            synchronize(Cd)
+            @test gemm_ratio(Cd, ta, tb, -1, A, B, 1, C0; eps=gemm_eps(W, TC)) <= BLAS_TEST_THRESHOLD
+        end
+
+        # Big sizes n, 2n, 4n of the same update, Float64 reference; positive entries, so the sums grow with n.
+        @testset "C - A B, n=$n, $T, $ta$tb" for n in test_values(:n, (512, 1024, 2048)), T in backend_types(ArrayType, (Float16, Float32, Float64)),
+                (ta, tb) in (('N', 'N'), ('N', 'T'))
+            A, B, C0 = rand(T, n, n), rand(T, n, n), rand(T, n, n)
+            Cd = ArrayType(copy(C0))
+            NextLA.gemmEx!(ta, tb, -1.0, ArrayType(A), ArrayType(B), 1.0, Cd; compute_type=T === Float16 ? Float32 : T)
+            synchronize(Cd)
+            @test _gx_ratio64(Cd, ta, tb, -1, A, B, 1, C0; eps=gemm_eps(T, T)) <= _gx_bound(n)
+            T === Float64 && @test _gx_block(Cd, ta, tb, -1, A, B, 1, C0; eps=gemm_eps(T, T)) <= _gx_bound(n)
+        end
+
+        # A view with consecutive rows as C: the rest of the parent is not touched.
+        @testset "a column-block view as C" begin
+            M0, A, B = rand(Float32, 10, 10), rand(Float32, 4, 3) .- 0.5f0, rand(Float32, 3, 5) .- 0.5f0
+            M = ArrayType(copy(M0))
+            NextLA.gemmEx!('N', 'N', 1.5f0, ArrayType(A), ArrayType(B), -0.5f0, view(M, 2:5, 3:7))
+            synchronize(M)
+            Mh = Array(M)
+            @test gemm_ratio(Mh[2:5, 3:7], 'N', 'N', 1.5f0, A, B, -0.5f0, M0[2:5, 3:7]; eps=gemm_eps(Float32, Float32)) <= BLAS_TEST_THRESHOLD
+            Mh[2:5, 3:7] .= M0[2:5, 3:7]
+            @test Mh == M0
+        end
+
+        # 'C' (adjoint) is not collapsed into 'T'.
+        @testset "adjoint is not transpose, $T" for T in backend_types(ArrayType, (ComplexF32, ComplexF64))
             n = 12
-            A, B = rand(ComplexF32, n, n), rand(ComplexF32, n, n)
-            Cc = ArrayType(zeros(ComplexF32, n, n))
-            Ct = ArrayType(zeros(ComplexF32, n, n))
-            NextLA.gemmEx!('C', 'N', 1.0f0, ArrayType(A), ArrayType(B), 0.0f0, Cc)
-            NextLA.gemmEx!('T', 'N', 1.0f0, ArrayType(A), ArrayType(B), 0.0f0, Ct)
+            A, B = rand(T, n, n), rand(T, n, n)
+            Cc = ArrayType(zeros(T, n, n))
+            Ct = ArrayType(zeros(T, n, n))
+            NextLA.gemmEx!('C', 'N', one(T), ArrayType(A), ArrayType(B), zero(T), Cc)
+            NextLA.gemmEx!('T', 'N', one(T), ArrayType(A), ArrayType(B), zero(T), Ct)
             synchronize(Cc); synchronize(Ct)
-            @test Array(Cc) ≈ adjoint(ComplexF64.(A)) * ComplexF64.(B) rtol=1e-5
-            @test Array(Ct) ≈ transpose(ComplexF64.(A)) * ComplexF64.(B) rtol=1e-5
+            Z = zeros(T, n, n)
+            @test gemm_ratio(Cc, 'C', 'N', 1, A, B, 0, Z; eps=gemm_eps(T, T)) <= BLAS_TEST_THRESHOLD
+            @test gemm_ratio(Ct, 'T', 'N', 1, A, B, 0, Z; eps=gemm_eps(T, T)) <= BLAS_TEST_THRESHOLD
             @test !(Array(Cc) ≈ Array(Ct))
         end
 
-        @testset "Float16 storage" begin
+        @testset "Float16 storage, C $TC" for TC in test_types((Float16, Float32))
             n = 16
-            A, B = rand(Float16, n, n), rand(Float16, n, n)
-            ref = Float64.(A) * Float64.(B)
-
-            for TC in (Float16, Float32)
-                Cd = ArrayType(zeros(TC, n, n))
-                # The storage decides the compute type: Float16 for an
-                # all-Float16 triple, Float32 once C is Float32. The scalars
-                # take no part.
-                NextLA.gemmEx!('N', 'N', 1.0f0, ArrayType(A), ArrayType(B), 0.0f0, Cd)
-                synchronize(Cd)
-                # Float16 storage carries ~3 decimal digits, so the
-                # tolerance is the storage's, not the accumulation's.
-                @test Array(Cd) ≈ ref rtol=(TC === Float16 ? 1e-2 : 1e-3)
-            end
-        end
-
-        @testset "compute_type is honoured" begin
-            n = 16
-            A, B = rand(Float16, n, n), rand(Float16, n, n)
-            ref = Float64.(A) * Float64.(B)
-            Cd = ArrayType(zeros(Float32, n, n))
-            NextLA.gemmEx!('N', 'N', 1.0, ArrayType(A), ArrayType(B), 0.0, Cd;
-                           compute_type=Float32)
+            A, B = rand(Float16, n, n) .- Float16(0.5), rand(Float16, n, n) .- Float16(0.5)
+            Z = zeros(TC, n, n)
+            Cd = ArrayType(copy(Z))
+            # Storage, not the scalars, decides the compute type: Float16, or Float32 once C is Float32.
+            NextLA.gemmEx!('N', 'N', 1.0f0, ArrayType(A), ArrayType(B), 0.0f0, Cd)
             synchronize(Cd)
-            @test Array(Cd) ≈ ref rtol=1e-3
+            @test gemm_ratio(Cd, 'N', 'N', 1, A, B, 0, Z; eps=gemm_eps(TC, TC)) <= BLAS_TEST_THRESHOLD
         end
 
-        # A compute type wider than the storage is legitimate, and the CPU
-        # honours it -- the accumulation happens in Float64 and is rounded once
-        # on store. cuBLAS rejects the same request outright, which is why
-        # _gemm_dispatch! names Float32; this asserts the CPU capability the
-        # fallback relies on.
+        # compute_type=Float32 over Float16 storage and C: 0.5 survives 3072 + 0.5 - 3072 exactly (Float16 compute loses it).
+        @testset "compute_type is honoured, $ta$tb" for (ta, tb) in (('N', 'N'), ('N', 'T'))
+            A = ta == 'N' ? _gx_absorb(3072, 0.5) : permutedims(_gx_absorb(3072, 0.5))
+            B = tb == 'N' ? ones(Float16, 3, 2) : ones(Float16, 2, 3)
+            Cd = ArrayType(zeros(Float16, 3, 2))
+            NextLA.gemmEx!(ta, tb, -1.0, ArrayType(A), ArrayType(B), 1.0, Cd; compute_type=Float32)
+            synchronize(Cd)
+            @test Array(Cd) == fill(Float16(-0.5), 3, 2)
+        end
+
+        # CPU: Float64 compute over Float16 storage: 2^-10 survives 49152 + 2^-10 - 49152 exactly (Float32 compute loses it).
         if backend_name == "CPU"
-            @testset "Float64 compute over Float16 storage" begin
-                n = 16
-                A, B = rand(Float16, n, n), rand(Float16, n, n)
-                C = zeros(Float16, n, n)
-                NextLA.gemmEx!('N', 'N', -1.0, A, B, 1.0, C; compute_type=Float64)
-                @test C ≈ -(Float64.(A) * Float64.(B)) rtol=5e-3
+            @testset "Float64 compute over Float16 storage, $ta$tb" for (ta, tb) in (('N', 'N'), ('N', 'T'))
+                A = ta == 'N' ? _gx_absorb(49152, 2.0^-10) : permutedims(_gx_absorb(49152, 2.0^-10))
+                B = tb == 'N' ? ones(Float16, 3, 2) : ones(Float16, 2, 3)
+                C = zeros(Float16, 3, 2)
+                NextLA.gemmEx!(ta, tb, -1.0, A, B, 1.0, C; compute_type=Float64)
+                @test C == fill(Float16(-2.0^-10), 3, 2)
             end
 
-            # BLAS guarantees a zero scalar means the corresponding operand is
-            # never read. That matters here because Float16 overflows to Inf
-            # readily, and 0 * Inf is NaN -- so a caller that scales a product
-            # out of the result would otherwise still be poisoned by it.
+            # A zero scalar does not read its operand, so an Inf or NaN there does not give NaN.
             @testset "a zero scalar does not read its operand" begin
                 n = 4
                 Binf = ones(Float16, n, n)
 
-                # wide path: alpha = 0 must ignore an Inf in A
+                # wide path: alpha = 0 ignores an Inf in A
                 Ainf = fill(Float16(Inf), n, n)
                 C = fill(Float16(2), n, n)
                 NextLA.gemmEx!('N', 'N', 0.0, Ainf, Binf, 3.0, C; compute_type=Float32)
                 @test all(C .== 6)
 
-                # wide path: beta = 0 must ignore a NaN already in C
+                # wide path: beta = 0 ignores a NaN already in C
                 Cnan = fill(Float16(NaN), n, n)
                 NextLA.gemmEx!('N', 'N', 1.0, ones(Float16, n, n), Binf, 0.0, Cnan;
                                compute_type=Float32)
@@ -153,7 +213,7 @@ for (backend_name, ArrayType, synchronize) in available_backends()
                 NextLA.gemmEx!('N', 'N', 0.0, Ainf, Binf, 0.0, Cz; compute_type=Float32)
                 @test all(iszero, Cz)
 
-                # BLAS-type operands too: alpha = 0 must not reach BLAS, whose kernels may read A
+                # BLAS-type operands: alpha = 0 does not reach BLAS
                 Ad = fill(Inf, n, n)
                 Cd = fill(2.0, n, n)
                 NextLA.gemmEx!('N', 'N', 0.0, Ad, ones(n, n), 3.0, Cd)
@@ -169,58 +229,39 @@ for (backend_name, ArrayType, synchronize) in available_backends()
                     'N', 'N', 1.0f0, A, B, 0.0f0, zeros(Float32, n, n);
                     compute_type=Int8)
             end
-
-            # Only single-matrix gemmEx! widens on the CPU. The batched and
-            # precision entry points take what BLAS takes, and say so.
-            @testset "batched and precision refuse Float16" begin
-                n = 4
-                A, B = rand(Float16, n, n), rand(Float16, n, n)
-                mode = NextLA.GEMMCompute{Float32}()
-                @test !NextLA.gemm_signature_supported(
-                    KernelAbstractions.CPU(), Float16, Float16, Float32, mode)
-                @test_throws ArgumentError NextLA.precision_gemm!(
-                    'N', 'N', 1.0f0, A, B, 0.0f0, zeros(Float32, n, n), mode)
-                @test_throws ArgumentError NextLA.gemmEx_batched!(
-                    'N', 'N', 1.0, rand(Float16, n, n, 2), rand(Float16, n, n, 2),
-                    0.0, zeros(Float32, n, n, 2))
-                @test_throws ArgumentError NextLA.gemm_batched!(
-                    'N', 'N', 1.0f0, rand(Float16, n, n, 2), rand(Float16, n, n, 2),
-                    0.0f0, zeros(Float16, n, n, 2))
-            end
-
-            # Pointer batches stay GPU-only: there is deliberately no CPU
-            # _build_batch_ptrs, and this records that as intended.
-            @testset "pointer batches remain unsupported" begin
-                n = 4
-                A, B = rand(Float32, n, n), rand(Float32, n, n)
-                C = zeros(Float32, n, n)
-                @test !NextLA.supports_pointer_batched(KernelAbstractions.CPU())
-                @test_throws ArgumentError NextLA.gemm_batched_ptrs!(
-                    'N', 'N', 1.0f0, nothing, A, nothing, B, 0.0f0, nothing, C, 1)
-            end
         end
     end
 end
 
-# gemm! in the BLAS argument order, against LinearAlgebra.BLAS over all three
-# transposes, with alpha and beta away from 1 and 0 so both scalings run.
-# Complex only where the backend's GEMM takes it.
+# gemm! (output first, keyword scalars) and gemmEx! are NextLA's own, exported.
+cpu_wanted() && @testset "gemm! and gemmEx! are NextLA's, exported" begin
+    @test :gemmEx! in names(NextLA)
+    @test NextLA.gemm! !== LinearAlgebra.mul!
+    @test parentmodule(NextLA.gemm!) === NextLA
+    A = Float64[1 2; 3 4]
+    B = Float64[5 6; 7 8]
+    C = zeros(2, 2)
+    @test NextLA.gemm!(C, A, B) === C
+    @test C == A * B
+    @test NextLA.gemm!(C, A, B; alpha=2.0, beta=3.0) === C
+    @test C == 5 .* (A * B)
+end
+
+# gemm! in BLAS argument order, every type, all transposes, alpha and beta away from 1 and 0.
 @testset "gemm! flag form [$backend_name]" for (backend_name, ArrayType, synchronize) in available_backends()
     types = backend_name in ("CPU", "CUDA", "AMDGPU") ?
-        (Float32, Float64, ComplexF32, ComplexF64) : (Float32, Float64)
-    @testset "$T $ta$tb" for T in types, ta in ('N', 'T', 'C'), tb in ('N', 'T', 'C')
+        (Float32, Float64, ComplexF32, ComplexF64, Float16) : (Float32, Float64, Float16)
+    @testset "$T $ta$tb" for T in backend_types(ArrayType, types), ta in test_flags(:trans, ('N', 'T', 'C')), tb in test_flags(:trans, ('N', 'T', 'C'))
         m, k, n = 7, 5, 6
         A0 = ta == 'N' ? rand(T, m, k) : rand(T, k, m)
         B0 = tb == 'N' ? rand(T, k, n) : rand(T, n, k)
         C0 = rand(T, m, n)
         alpha, beta = T(1.5), T(-0.5)
-        ref = copy(C0)
-        LinearAlgebra.BLAS.gemm!(ta, tb, alpha, A0, B0, beta, ref)
         C = ArrayType(copy(C0))
         out = gemm!(ta, tb, alpha, ArrayType(A0), ArrayType(B0), beta, C)
         synchronize(C)
         @test out === C
-        @test Array(C) ≈ ref rtol = (real(T) === Float32 ? 1e-5 : 1e-12)
+        @test gemm_ratio(C, ta, tb, alpha, A0, B0, beta, C0; eps=gemm_eps(T, T)) <= BLAS_TEST_THRESHOLD
     end
     @testset "rejects a bad flag" begin
         A = ArrayType(rand(Float32, 2, 2))
@@ -228,9 +269,7 @@ end
     end
 end
 
-# The compute type comes from the storage types: an untyped alpha or beta (a
-# Float64 literal on Float32 data) must not raise it. On CUDA it used to, and
-# cuBLAS refused the Float64 compute it asked for.
+# The compute type follows the storage types; an untyped Float64 alpha or beta does not raise it.
 @testset "compute type follows the data [$backend_name]" for (backend_name, ArrayType, synchronize) in available_backends()
     backend_name in ("CPU", "CUDA", "AMDGPU") || continue
     A0, B0, C0 = rand(Float32, 6, 4), rand(Float32, 4, 5), rand(Float32, 6, 5)
@@ -239,5 +278,17 @@ end
     @test NextLA.default_compute_type(1.0, A0, B0, 0.0, zeros(Float64, 6, 5)) == Float64
     NextLA.gemmEx!('N', 'N', 0.5, A, B, 2.0, C)
     synchronize(C)
-    @test Array(C) ≈ 0.5f0 .* (A0 * B0) .+ 2f0 .* C0 rtol = 1e-5
+    @test gemm_ratio(C, 'N', 'N', 0.5, A0, B0, 2.0, C0; eps=gemm_eps(Float32, Float32)) <= BLAS_TEST_THRESHOLD
+end
+
+# A device view whose rows are not consecutive (as A or as C): the vendor call runs on a contiguous copy (B15).
+@testset "row-strided device views [$name]" for (name, AT, sync) in filter(b -> b[1] == "CUDA", available_backends())
+    P, A, B = rand(Float32, 16, 5), rand(Float32, 8, 3), rand(Float32, 3, 5)
+    Pd = AT(copy(P))
+    NextLA.gemmEx!('N', 'N', 1.5f0, AT(A), AT(B), 0.5f0, view(Pd, 1:2:16, :))
+    R = Array(Pd)
+    @test R[1:2:16, :] ≈ 1.5f0 * A * B + 0.5f0 * P[1:2:16, :] && R[2:2:16, :] == P[2:2:16, :]
+    D = rand(Float32, 16, 3); Cd = AT(zeros(Float32, 8, 5))
+    NextLA.gemmEx!('N', 'N', 1f0, view(AT(D), 1:2:16, :), AT(B), 0f0, Cd)
+    @test Array(Cd) ≈ D[1:2:16, :] * B
 end

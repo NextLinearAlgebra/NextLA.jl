@@ -121,8 +121,9 @@ end
 """
     GEMM_ADD!(A, B, C, scale=1) -> C
 
-`C .+= scale * A * B`. `A` or `B` may be a `Transpose` or an `Adjoint`. A `Float16`
-`C` accumulates in `Float32`; a result beyond `floatmax(Float16)` is stored as `Inf`.
+`C .+= scale * A * B`. `A` or `B` may be a `Transpose` or an `Adjoint`. When `A`,
+`B` and `C` are all `Float16`, the sum is kept in `Float32`; a result beyond
+`floatmax(Float16)` is stored as `Inf`. Otherwise it is kept in `eltype(C)`.
 Shapes that do not fit throw `DimensionMismatch`.
 
 # Examples

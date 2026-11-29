@@ -11,8 +11,7 @@ block stored with a scale factor `s` holds `C / s`, so its update uses `alpha / 
 off-diagonal block with less range than `Float32` is updated in a `Float32` copy and stored
 back with its scale raised when the update took it past `floatmax` of its type. When the first
 diagonal block of the top level has more than `RECSYRK_PARALLEL_THRESHOLD` rows, the two
-diagonal halves run on separate threads and spawn nothing further; the second half is never
-larger than the first and may be under the threshold.
+diagonal halves run as concurrent tasks (`@async`), and a leaf follows the dense `recsyrk!` rule; the second half is never larger than the first and may be under the threshold.
 `A` with a row count other than `C`'s throws a `DimensionMismatch`.
 
 # Examples
@@ -51,8 +50,8 @@ function _recsyrk_mixed!(alpha::Number, A::AbstractMatrix, beta::Number, C::Symm
 
     if parallel
         @sync begin
-            Threads.@spawn _recsyrk_mixed!(alpha, A1, beta, C.A11; parallel=false)
-            Threads.@spawn _recsyrk_mixed!(alpha, A2, beta, C.A22; parallel=false)
+            @async _recsyrk_mixed!(alpha, A1, beta, C.A11; parallel=false)
+            @async _recsyrk_mixed!(alpha, A2, beta, C.A22; parallel=false)
         end
     else
         _recsyrk_mixed!(alpha, A1, beta, C.A11; parallel=false)

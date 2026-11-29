@@ -146,7 +146,7 @@ function tsmqr!(side::Char, trans::Char, m1::Integer, n1::Integer, m2::Integer, 
 end
 
 """
-    tsmqr!(side, trans, A1, A2, V, T, ib) -> (A1, A2)
+    tsmqr!(side, trans, A1, A2, V, T)
     
 Apply orthogonal matrix Q (stored in compact WY form) to triangular-pentagonal matrices.
 
@@ -164,17 +164,17 @@ combined matrix [A1; A2].
 - `A1`: Triangular part of matrix (modified in-place)
 - `A2`: Pentagonal part of matrix (modified in-place)
 - `V`: Matrix containing elementary reflector vectors
-- `T_matrix`: Upper triangular block reflector coefficient matrix
-- `ib`: Block size for the compact WY representation
+- `T`: Upper triangular block reflector coefficient matrix. The block size is
+  `ib = size(T, 1)`.
 
 # Returns
-- Modified `A1`: Triangular part after transformation
-- Modified `A2`: Pentagonal part after transformation
+- `nothing`. `A1` and `A2` are transformed in place.
 
 # Input Validation
 - For side='L': n2 must equal n1 (same number of columns)
 - For side='R': m2 must equal m1 (same number of rows)
-- Block size ib should be positive and ≤ min(size(V,2), ib)
+- Block size ib = size(T, 1) must be positive
+- Otherwise throws `ArgumentError`
 
 # Algorithm
 Uses blocked approach to apply the orthogonal transformation Q = I - V*T*V^H

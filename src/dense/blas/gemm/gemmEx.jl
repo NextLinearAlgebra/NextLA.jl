@@ -4,8 +4,10 @@ export gemmEx!
 """
     gemm(A, B; kwargs...)
 
-Allocation-returning matrix product. Structured matrix formats specialize this
-generic when the result's storage layout depends on ranks discovered at runtime.
+Generic function for an allocating matrix product, for structured matrix types
+whose result layout depends on ranks found at runtime. It has no dense method:
+`gemm(A, B)` on plain matrices throws a `MethodError`. Use [`gemm!`](@ref) for
+dense matrices.
 """
 function gemm end
 
@@ -44,12 +46,11 @@ end
     gemm!(transA, transB, alpha, A, B, beta, C) -> C
 
 The BLAS argument order: `C := alpha * op(A) * op(B) + beta * C`, where `op` is
-the identity, `transpose` or `adjoint` for `'N'`, `'T'` or `'C'`.
+the identity, `transpose` or `adjoint` for `'N'`, `'T'` or `'C'`. The flags
+are accepted in either case.
 
-vicki-development called GEMM this way through `src/wrappers.jl`, a CUDA/AMD
-shim this repo does not take. Here it forwards to the output-first method, so
-it runs on every backend and reaches cuBLAS/rocBLAS through `mul!` on GPU
-arrays.
+It forwards to the output-first method, so it runs on every backend and
+reaches cuBLAS/rocBLAS through `mul!` on GPU arrays.
 
 # Examples
 ```jldoctest
@@ -66,8 +67,8 @@ function gemm!(transA::Char, transB::Char, alpha::Number, A::AbstractMatrix,
     return gemm!(C, _gemm_op(transA, A), _gemm_op(transB, B), alpha, beta)
 end
 
-@inline _gemm_op(t::Char, X) =
-    t == 'N' ? X : t == 'T' ? transpose(X) : t == 'C' ? adjoint(X) :
+@inline _gemm_op(t::Char, X) =   # either case, as BLAS
+    uppercase(t) == 'N' ? X : uppercase(t) == 'T' ? transpose(X) : uppercase(t) == 'C' ? adjoint(X) :
     throw(ArgumentError("trans must be 'N', 'T' or 'C', got '$t'"))
 
 @inline function _gemm_dims(transA::Char,
@@ -118,6 +119,8 @@ unqualified (it is exported) and as `NextLA.gemmEx!`.
 - `'T'`: transpose
 - `'C'`: adjoint
 
+The flags are accepted in either case.
+
 ## Notes
 - The accumulation type can be selected explicitly with `compute_type`; by
   default [`default_compute_type`](@ref) chooses it from the storage types of
@@ -150,6 +153,7 @@ function gemmEx!(transA::Char,
                  beta,
                  C::AbstractMatrix;
                  compute_type::Type = default_compute_type(alpha, A, B, beta, C))
+    transA, transB = uppercase(transA), uppercase(transB)   # BLAS takes either case
     _check_compute_type(compute_type)
     get_backend(C) isa KernelAbstractions.CPU ||
         throw(ArgumentError("NextLA.gemmEx! has no method for $(typeof(get_backend(C)))"))

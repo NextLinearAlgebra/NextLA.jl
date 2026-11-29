@@ -80,7 +80,7 @@ const CHOL_REG_SPLIT = CHOL_BLOCK ÷ (2 * CHOL_REG_STRIP)
     # Prime the pipeline with the first diagonal; every later square root is
     # taken inside the loop, one iteration ahead of its use.
     if tx == 1
-        @inbounds my_vals[1] = sqrt(my_vals[1])
+        @inbounds my_vals[1] = _chol_sqrt(my_vals[1])
         @inbounds diag_val_next[1] = my_vals[1]
     end
 
@@ -132,7 +132,7 @@ const CHOL_REG_SPLIT = CHOL_BLOCK ÷ (2 * CHOL_REG_STRIP)
             if k_next >= col_start && k_next < (col_start + CHOL_REG_STRIP) &&
                my_row == k_next
                 local_idx_next = (k_next - col_start) + 1
-                @inbounds my_vals[local_idx_next] = sqrt(my_vals[local_idx_next])
+                @inbounds my_vals[local_idx_next] = _chol_sqrt(my_vals[local_idx_next])
                 @inbounds diag_val_next[1] = my_vals[local_idx_next]
             end
         end

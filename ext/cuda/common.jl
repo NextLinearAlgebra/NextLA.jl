@@ -41,3 +41,25 @@ end
 
 @inline NextLA._build_batch_ptrs(batch::AbstractVector{<:CUDA.StridedCuMatrix}) =
     _unsafe_batch_strided(batch)
+
+# cuBLAS and cuSOLVER take one leading dimension, so a view whose rows are not consecutive would be read
+# and written at the wrong places; such arguments are copied to contiguous arrays and the results back.
+_rowstrided(X) = stride(X, 1) != 1
+_contig(X) = _rowstrided(X) ? copy(X) : X
+
+# The vendor batched calls take every size and leading dimension from the first member: a batch whose
+# members differ in size or stride, or have rows that are not consecutive, is done member by member.
+_batch_uniform(Xs...) = all(X -> all(x -> size(x) == size(first(X)) && stride(x, 2) == stride(first(X), 2) && stride(x, 1) == 1, X), Xs)
+
+# A device matrix behind a Transpose/Adjoint wrapper (or a view of one), with the cuBLAS flag that
+# undoes the wrapper: (parent array, 'T' / 'C'), or (X, 'N') for anything else.
+using LinearAlgebra: Transpose, Adjoint
+_untrans(X::Transpose) = (parent(X), 'T')
+_untrans(X::Adjoint) = (parent(X), 'C')
+_untrans(X::SubArray{<:Any,2,<:Transpose}) = (view(parent(parent(X)), reverse(parentindices(X))...), 'T')
+_untrans(X::SubArray{<:Any,2,<:Adjoint}) = (view(parent(parent(X)), reverse(parentindices(X))...), 'C')
+_untrans(X) = (X, 'N')
+
+NextLA._release!(x::CUDA.CuArray) = CUDA.unsafe_free!(x)
+# The inverse: the wrapper again around a (possibly copied) parent.
+_retrans(X, t::Char) = t == 'N' ? X : t == 'T' ? transpose(X) : adjoint(X)

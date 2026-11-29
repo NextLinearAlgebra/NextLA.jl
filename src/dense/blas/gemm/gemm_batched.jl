@@ -98,7 +98,9 @@ Each batch entry applies
 where `op(A)` and `op(B)` are determined by `transA` and `transB`.
 
 ## Notes
-- On the CPU, `gemm_batched!` falls back to a loop of standard GEMMs.
+- On the CPU, `gemm_batched!` falls back to a loop of standard GEMMs. Each
+  member must be same-type `Float32`, `Float64`, `ComplexF32` or `ComplexF64`;
+  any other member throws `ArgumentError`.
 - GPU backends may dispatch to native pointer-batched or strided-batched GEMM
   kernels when available.
 
@@ -119,6 +121,7 @@ function gemm_batched!(transA::Char,
                        B::AbstractArray{<:Any, 3},
                        beta,
                        C::AbstractArray{<:Any, 3})
+    transA, transB = uppercase(transA), uppercase(transB)   # BLAS takes either case
     batchA, batchB, batchC = _check_batch_dims(A, B, C)
 
     for i in 1:batchC
@@ -141,6 +144,7 @@ function gemm_batched!(transA::Char,
                        Cptrs,
                        Cref::AbstractMatrix,
                        batch_count::Integer)
+    transA, transB = uppercase(transA), uppercase(transB)   # BLAS takes either case
     return gemm_batched_ptrs!(
         transA, transB, alpha, Aptrs, Aref, Bptrs, Bref, beta, Cptrs, Cref, batch_count,
     )
@@ -164,6 +168,7 @@ function gemm_batched_ptrs!(transA::Char,
                             Cptrs,
                             Cref::AbstractMatrix,
                             batch_count::Integer)
+    transA, transB = uppercase(transA), uppercase(transB)   # BLAS takes either case
     throw(ArgumentError("NextLA.gemm_batched_ptrs! is supported only on CUDA and AMDGPU"))
 end
 
@@ -187,6 +192,7 @@ function gemmEx_batched_ptrs!(transA::Char,
                               Cref::AbstractMatrix,
                               batch_count::Integer;
                               compute_type::Type = default_compute_type(alpha, Aref, Bref, beta, Cref))
+    transA, transB = uppercase(transA), uppercase(transB)   # BLAS takes either case
     _check_compute_type(compute_type)
     throw(ArgumentError("NextLA.gemmEx_batched_ptrs! is supported only on CUDA and AMDGPU"))
 end
@@ -198,6 +204,7 @@ function gemm_batched!(transA::Char,
                        B::AbstractVector{<:AbstractArray{<:Any, 2}},
                        beta,
                        C::AbstractVector{<:AbstractArray{<:Any, 2}})
+    transA, transB = uppercase(transA), uppercase(transB)   # BLAS takes either case
     _check_batch_lengths(A, B, C)
     for i in eachindex(A, B, C)
         _batched_member!(transA, transB, alpha, A[i], B[i], beta, C[i])
@@ -222,8 +229,8 @@ exported surface.
 
 ## Notes
 - The accumulation type can be selected explicitly with `compute_type`; by
-  default it is inferred from `alpha`, `beta`, and the operand/result element
-  types using [`default_compute_type`](@ref).
+  default [`default_compute_type`](@ref) infers it from the element types of
+  `A`, `B` and `C` only. `alpha` and `beta` take no part.
 - Same-type batched calls may fall back to `gemm_batched!` on backends that do
   not expose a mixed-type batched GEMM primitive.
 - Mixed-type batched GEMM is currently implemented for CUDA and AMDGPU.
@@ -252,6 +259,7 @@ function gemmEx_batched!(transA::Char,
                          beta,
                          C::AbstractArray{<:Any, 3};
                          compute_type::Type = default_compute_type(alpha, A, B, beta, C))
+    transA, transB = uppercase(transA), uppercase(transB)   # BLAS takes either case
     _check_compute_type(compute_type)
     r = _try_same_type_batched!(transA, transB, alpha, A, B, beta, C, compute_type)
     r === nothing || return r
@@ -266,6 +274,7 @@ function gemmEx_batched!(transA::Char,
                          beta,
                          C::AbstractVector{<:AbstractArray{<:Any, 2}};
                          compute_type::Type = default_compute_type(alpha, A, B, beta, C))
+    transA, transB = uppercase(transA), uppercase(transB)   # BLAS takes either case
     _check_compute_type(compute_type)
     r = _try_same_type_batched!(transA, transB, alpha, A, B, beta, C, compute_type)
     r === nothing || return r
@@ -284,6 +293,7 @@ function gemmEx_batched!(transA::Char,
                          Cref::AbstractMatrix,
                          batch_count::Integer;
                          compute_type::Type = default_compute_type(alpha, Aref, Bref, beta, Cref))
+    transA, transB = uppercase(transA), uppercase(transB)   # BLAS takes either case
     return gemmEx_batched_ptrs!(
         transA, transB, alpha, Aptrs, Aref, Bptrs, Bref, beta, Cptrs, Cref, batch_count;
         compute_type,
@@ -306,7 +316,7 @@ end
 export BatchPtrDescriptor, swap_batch_ptrs!, set_batch_ptrs!
 
 """
-    BatchPtrDescriptor(ptrs)
+    BatchPtrDescriptor(ptrs, host)
     BatchPtrDescriptor(batch::AbstractVector{<:AbstractMatrix})
 
 A device array of matrix base pointers built once and reused across many

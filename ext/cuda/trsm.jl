@@ -7,6 +7,12 @@ function NextLA.trsm_batched!(side::Char,
                               alpha=one(T)) where {T}
     length(A) == length(B) || throw(DimensionMismatch("trsm_batched!: matrix batches must have matching lengths"))
     isempty(A) && return B
+    if !(_batch_uniform(A, B))   # members that differ in size or stride: one solve each (the batched call reads A[1]'s)
+        for i in eachindex(A, B)
+            NextLA.trsm!(side, uplo, transa, diag, alpha, A[i], B[i])
+        end
+        return B
+    end
     nA = size(A[1], 1)
     size(A[1], 2) == nA || throw(DimensionMismatch("trsm_batched!: A must be square"))
     m, n = size(B[1])
