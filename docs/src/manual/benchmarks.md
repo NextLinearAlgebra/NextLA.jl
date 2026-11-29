@@ -30,8 +30,8 @@ How to read the charts:
   \text{GFLOP/s} = \frac{\text{flops}(n)}{10^9\, t}
   ```
 
-  A missing point, or — in a table, means
-  that size was not measured.
+- Every size was run to the end, however long it took: the `Float64` lines at ``n = 32768`` take
+  7–170 s per call on the GB10. A — in a table means that point was not measured.
 
 ## Speed
 
@@ -52,7 +52,7 @@ How to read the charts:
 | 4096 | 420 | 424 | 19 117 | 19 527 | 417 | 417 | 19 161 | 58 637 |
 | 8192 | 424 | 426 | 17 664 | 18 383 | 1 635 | 1 720 | 21 661 | 81 693 |
 | 16384 | 425 | 425 | 15 774 | 15 625 | 1 752 | 2 181 | 17 663 | 75 521 |
-| 32768 | 424 | 424 | 14 848 | 14 487 | — | — | 15 638 | 88 680 |
+| 32768 | 424 | 424 | 14 848 | 14 487 | 3 258 | 3 416 | 15 638 | 88 680 |
 
 ```@raw html
 </details>
@@ -98,7 +98,7 @@ How to read the charts:
 | 4096 | 362 | 362 | 8 266 | 8 475 | 378 | 381 | 8 383 |
 | 8192 | 392 | 392 | 12 304 | 12 576 | 703 | 719 | 15 040 |
 | 16384 | 409 | 409 | 13 529 | 13 316 | 1 358 | 1 431 | 25 382 |
-| 32768 | 414 | 414 | 14 293 | 13 831 | — | — | 34 356 |
+| 32768 | 414 | 414 | 14 293 | 13 831 | 2 527 | 2 791 | 34 356 |
 
 ```@raw html
 </details>
@@ -121,7 +121,7 @@ How to read the charts:
 | 4096 | 392 | 409 | 8 494 | 11 939 | 404 | 408 | 11 721 |
 | 8192 | 414 | 418 | 6 573 | 14 707 | 793 | 812 | 19 272 |
 | 16384 | 421 | 422 | 6 812 | 14 936 | 1 521 | 1 609 | 30 073 |
-| 32768 | 420 | 420 | 6 870 | 14 560 | — | — | 37 737 |
+| 32768 | 420 | 420 | 6 870 | 14 560 | 2 763 | 3 147 | 37 737 |
 
 ```@raw html
 </details>
@@ -307,10 +307,10 @@ routine in `Float64`; the ones here are computed the same way, on the GB10.
 | Cholesky, fastest mixed vs cuSOLVER F64, n = 32768 | 2.82× | 56.3× at ``n = 32768``, `[F16, F16, F16, F32]` |
 | Cholesky, fastest mixed vs cuSOLVER F64, n = 65536 | 5.32× | 82.5× at ``n = 65536``, `[F16×5, F32]` |
 | Cholesky, Pure F16 vs cuSOLVER F64 | 6.04× | 99.4× at ``n = 32768`` |
-| SYRK, fastest mixed vs cuBLAS F64, n = 65536 | 27× | 138.6× at ``n = 16384``, `[F16, F16, F32]` |
-| SYRK, Pure F16 vs cuBLAS F64, n = 65536 | 149× | 238.6× at ``n = 16384`` |
-| TRSM, fastest mixed vs cuBLAS F64, n = 65536 | 5.3× | 68.9× at ``n = 16384``, `[F16×4, F32]` |
-| TRSM, Pure F16 vs cuBLAS F64, n = 65536 | 6× | 108.4× at ``n = 16384`` |
+| SYRK, fastest mixed vs cuBLAS F64, n = 65536 | 27× | 174.0× at ``n = 32768``, `[F16, F16, F32]` |
+| SYRK, Pure F16 vs cuBLAS F64, n = 65536 | 149× | 227.2× at ``n = 32768`` |
+| TRSM, fastest mixed vs cuBLAS F64, n = 65536 | 5.3× | 85.8× at ``n = 32768``, `[F16×4, F32]` |
+| TRSM, Pure F16 vs cuBLAS F64, n = 65536 | 6× | 141.9× at ``n = 32768`` |
 | Cholesky, Pure F16 / mixed: error | about ``10^{-4}`` / ``10^{-6}`` | ``3 \times 10^{-5}`` / ``8 \times 10^{-7}`` (``n = 16384``) |
 | Cholesky, recursive `Float64` vs cuSOLVER F64 | about 1× | 0.99× at ``n = 32768`` |
 | Cholesky, fastest mixed vs rocSOLVER F64 on AMD MI300X, n = 32768 | 2.17× | not measured here (no AMD GPU) |
@@ -318,8 +318,8 @@ routine in `Float64`; the ones here are computed the same way, on the GB10.
 "Fastest mixed" is the fastest of the mixed configurations with `Float32` leaves at that size. Where
 a size could not be run here, the largest size with both lines is used:
 - SYRK and TRSM in `Float64` at ``n = 65536`` need about 103 GB (the matrix, the right-hand side and
-  a copy to reset it) of the GB10's 110 GB, shared by the CPU and the GPU; where they could not run,
-  those rows use ``n = 32768``.
+  a copy to reset it) of the GB10's 110 GB, shared by the CPU and the GPU. They are still to be run,
+  on an otherwise idle machine; until then those rows use ``n = 32768``.
 - *Pure F16* stops at ``n = 32768``: the test matrix overflows `Float16` at 65536.
 
 The poster's values are from its text and figures.
