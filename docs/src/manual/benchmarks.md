@@ -2,9 +2,6 @@
 
 NextLA's mixed-precision routines against the original code of paper [3] and against the vendor libraries, and the routines of papers [1] and [2] against the vendor libraries, all on one GPU, an NVIDIA GB10 (DGX Spark), with one method. The papers are listed on [Citing NextLA](@ref citing-citing-nextla). How it was measured is at [the end](@ref bench-method).
 
-!!! note "Being updated"
-    10 points (Cholesky Pure F64, SYRK Pure F64, TRSM Pure F64, TRSM [F16, F32, F64]) are from the source just before NextLA's latest container changes; they are being rerun.
-
 ## [Paper [3]: mixed-precision Cholesky, SYRK and TRSM](@id bench-paper3)
 
 Paper [3] runs these routines on recursively split matrices whose blocks are stored in different precisions ([Mixed precision](@ref)). The table gives each code's speed over the vendor library at the leaf precision for the configurations the paper reports, at the paper's size, ``n = 65536``, wherever it fits in the GB10's memory. A configuration lists the off-diagonal precision at each level, then the leaf: `[F16, F16, F32]` has two levels of `Float16` off-diagonal blocks and `Float32` leaves.
@@ -15,7 +12,6 @@ Paper [3] runs these routines on recursively split matrices whose blocks are sto
 | Cholesky [F16, F16, F16, F32] | 3.29× | 64K | 2.48× | **2.32×** | 0.94× | 9.6e-08 / 1.1e-07 (32K) | 47% (paper: 22% of ~15×) |
 | Cholesky [F16×6, F32] | 5.07× | 64K | 2.73× | **2.46×** | 0.90× | 9.7e-08 / 1.2e-07 (32K) | 50% (paper: 34% of ~15×) |
 | Cholesky Pure F16 | 5.75× | 64K | 3.28× | **4.45×** | 1.36× | 6.0e-04 / 6.1e-04 (32K) |  |
-| SYRK Pure F64 | 14.0× | 32K (64K does not fit in memory) | 0.99× | **1.10×** | 1.06× | 0.0e+00 / 7.6e-16 (16K) |  |
 | SYRK [F16, F16, F32] | 9.00× | 64K | 1.81× | **1.21×** | 0.67× | 1.0e-04 / 2.4e-03 (16K) | 25% (paper: 60% of ~15×) |
 | SYRK [F16×4, F32] | 12.5× | 64K | 3.32× | **1.21×** | 0.36× | 1.2e-04 / 2.6e-03 (16K) | 25% (paper: 83% of ~15×) |
 | SYRK Pure F16 | 69.5× | 64K | 15.6× | **4.89×** | 0.89× | 2.2e-04 / 2.9e-03 (16K) |  |
@@ -52,8 +48,6 @@ Speed over cuSOLVER `potrf` at the leaf precision, one panel per configuration (
 | Pure F16 | 16K | 0.122 s | 1.13× | 0.0585 s | 2.36× | **2.09×** | – / – | 6.0e-04 | 6.0e-04 |
 | Pure F16 | 32K | 0.552 s | 1.83× | 0.286 s | 3.54× | **1.93×** | – / – | 6.1e-04 | 6.0e-04 |
 | Pure F16 | 64K | 2.39 s | 3.28× | 1.76 s | 4.45× | **1.36×** | – / – | – | – |
-| Pure F64 | 16K | 3.79 s | 0.96× | 3.66 s | 0.99× | **1.04×** | – / – | 3.3e-16 | 3.3e-16 |
-| Pure F64 | 32K | 28.4 s | 1.03× | 28.3 s | 1.03× | **1.01×** | – / – | 3.3e-16 | 3.3e-16 |
 | [F16, F32] | 16K | 0.138 s | 1.00× | 0.146 s | 0.95× | **0.95×** | 0.0375 / 0.0444 | 6.4e-08 | 6.4e-08 |
 | [F16, F32] | 32K | 0.796 s | 1.27× | 0.827 s | 1.22× | **0.96×** | 0.134 / 0.152 | 9.2e-08 | 9.2e-08 |
 | [F16, F32] | 64K | 4.97 s | 1.58× | 5.14 s | 1.52× | **0.97×** | 0.532 / 0.601 | – | – |
@@ -103,8 +97,6 @@ Speed over cuBLAS `syrk` at the leaf precision, one panel per configuration (log
 | Pure F16 | 16K | 0.0545 s | 5.67× | 0.0884 s | 3.49× | **0.62×** | – / – | 2.9e-03 | 2.2e-04 |
 | Pure F16 | 32K | 0.374 s | 6.65× | 0.413 s | 7.37× | **0.91×** | – / – | – | – |
 | Pure F16 | 64K | 4.96 s | 15.6× | 5.57 s | 4.89× | **0.89×** | – / – | – | – |
-| Pure F64 | 16K | 10.8 s | 0.96× | 10.1 s | 1.08× | **1.07×** | – / – | 7.6e-16 | 0.0e+00 |
-| Pure F64 | 32K | 84.3 s | 0.99× | 79.4 s | 1.10× | **1.06×** | – / – | – | – |
 | [F16, F16, F32] | 16K | 0.235 s | 1.31× | 0.323 s | 0.96× | **0.73×** | 0.0717 / 0.0807 | 2.4e-03 | 1.0e-04 |
 | [F16, F16, F32] | 32K | 1.35 s | 2.26× | 2.26 s | 1.35× | **0.60×** | 0.293 / 0.281 | – | – |
 | [F16, F16, F32] | 64K | 15 s | 1.81× | 22.6 s | 1.21× | **0.67×** | 1.09 / 1.1 | – | – |
@@ -136,14 +128,12 @@ Speed over cuBLAS `trsm` at the leaf precision, one panel per configuration (log
 | Pure F16 | 16K | 0.27 s | 1.17× | 0.122 s | 2.59× | **2.21×** | – / – | 5.5e-02 | 7.0e-04 |
 | Pure F16 | 32K | 1.08 s | 2.31× | 0.67 s | 3.71× | **1.61×** | – / – | – | – |
 | Pure F16 | 64K | 9.75 s | 2.04× | 5.87 s | 3.38× | **1.66×** | – / – | – | – |
-| Pure F64 | 16K | 11.3 s | 1.00× | 11.3 s | 1.00× | **1.00×** | – / – | 0.0e+00 | 0.0e+00 |
 | [F16, F16, F32] | 16K | 0.254 s | 1.25× | 0.224 s | 1.41× | **1.13×** | 0.0308 / 0.0366 | 4.3e-02 | 6.4e-04 |
 | [F16, F16, F32] | 32K | 1.44 s | 1.73× | 1.26 s | 1.98× | **1.15×** | 0.11 / 0.125 | – | – |
 | [F16, F16, F32] | 64K | 11 s | 1.81× | 10.2 s | 1.94× | **1.08×** | 0.425 / 0.471 | – | – |
 | [F16×4, F32] | 16K | 0.263 s | 1.20× | 0.172 s | 1.84× | **1.53×** | 0.0279 / 0.032 | 5.2e-02 | 6.7e-04 |
 | [F16×4, F32] | 32K | 1.32 s | 1.89× | 0.927 s | 2.68× | **1.42×** | 0.101 / 0.117 | – | – |
 | [F16×4, F32] | 64K | 8.81 s | 2.25× | 7.23 s | 2.74× | **1.22×** | 0.371 / 0.409 | – | – |
-| [F16, F32, F64] | 16K | 3.3 s | 3.41× | 3.31 s | 3.41× | **1.00×** | 0.0191 / 0.0926 | 3.0e-02 | 6.4e-04 |
 
 ```@raw html
 </details>
