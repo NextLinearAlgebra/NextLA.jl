@@ -181,8 +181,11 @@ level the `Float16` blocks already cost.
 
 [`recsyrk!`](@ref) updates a `Float64` leaf from `Float16` or `Float32` rows by forming the product in
 `Float32` (summed in `Float32`) and adding it into the leaf in `Float64`; the leaf itself is never
-rounded. In a mixed-precision Cholesky those rows are already `Float32` or narrower, so the error is
-unchanged, at the speed of a `Float32` update.
+rounded. This runs at the speed of a `Float32` update but adds `Float32` rounding to it. In a
+Cholesky with `Float64` leaves directly under `Float32` blocks (`precisions = [Float32, Float64]`),
+the error can grow several-fold: about 9× on ``AA^T + nI`` with uniform random ``A``, to about
+``2 \times 10^{-7}``. With `Float16` blocks above the leaves, their error dominates and the update
+adds nothing visible.
 
 ### Example: Cholesky, then a triangular solve
 

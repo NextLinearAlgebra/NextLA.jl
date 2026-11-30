@@ -44,8 +44,9 @@ function _recsyrk_mixed!(alpha::Number, A::AbstractMatrix, beta::Number, C::Symm
         if eltype(B) == Float64 && eltype(A) in (Float16, Float32)
             # A Float64 leaf updated by narrower rows: the product A*A' runs in Float32 (Float16 A on tensor cores,
             # Float32 sums) and is added into the Float64 leaf, which is never rounded (the paper's code rounds the
-            # leaf to Float32 for the update and back). The rows are already Float32 or narrower, so in the mixed
-            # Cholesky the Float32 sums leave the error unchanged, at the speed of a Float32 update.
+            # leaf to Float32 for the update and back). The Float32 sums cost accuracy where only Float32 blocks feed the
+            # leaf and the update is large next to the diagonal: README's [Float32, Float64] Cholesky, 2e-8 -> 1.8e-7.
+            # With a Float16 block, its error dominates and nothing changes.
             P = _scratch(B, Float32, size(B), :syrk_leaf_product)
             recsyrk!(1f0, A, 0f0, P, size(P, 1); uplo=C.uplo)
             a, b, lo = Float64(alpha) / Float64(C.Base_scale), Float64(beta), C.uplo == 'L'

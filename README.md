@@ -107,7 +107,7 @@ M = SymmMixedPrec(S, 'L'; precisions = DataType[Float32, Float64])
 potrf_recursive!(M)                    # Cholesky on the mixed-precision matrix
 
 L = reconstruct_matrix(TriMixedPrec(M))   # the factor as a dense matrix
-norm(L * L' - S) / norm(S) < 1e-7      # output: true
+norm(L * L' - S) / norm(S) < 1e-6      # output: true
 ```
 
 See the [documentation](https://nextlinearalgebra.github.io/NextLA.jl/dev/) for the full guide and API reference.
