@@ -179,6 +179,11 @@ and oneAPI, which have no mixed-type GEMM, the operands are not rounded and the 
 `recgemm!` and `lu_recursive!` may run on TF32 tensor cores on CUDA, which keeps the error at the
 level the `Float16` blocks already cost.
 
+[`recsyrk!`](@ref) updates a `Float64` leaf from `Float16` or `Float32` rows by forming the product in
+`Float32` (summed in `Float32`) and adding it into the leaf in `Float64`; the leaf itself is never
+rounded. In a mixed-precision Cholesky those rows are already `Float32` or narrower, so the error is
+unchanged, at the speed of a `Float32` update.
+
 ### Example: Cholesky, then a triangular solve
 
 ```jldoctest

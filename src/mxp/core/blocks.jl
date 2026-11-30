@@ -94,16 +94,41 @@ function _solve_mixedprec_offdiag_block!(solve!, block::AbstractMatrix{T}, scale
     return _requantize_mixedprec_offdiag_block!(block, W, scale)
 end
 
+@inline _in_stored_triangle(lo::Bool, i, j) = lo ? i >= j : i <= j
+
+# The stored triangle of A (lower when lo) in T with zeros in the other half, and its Float32 scale: what
+# _quantize_mixedprec_block(tril!(copy(A)), T) gives, in one masked max pass and one masked convert pass over A and
+# one allocation, instead of a copy, a tril!, a max pass and a convert (two n x n allocations). The other half of A
+# is never read into the result or the scale, so it may hold anything. Both passes are broadcasts, so they run where
+# A is, and a view of a GPU array needs no copy first.
+function _quantize_triangle_block(A::AbstractMatrix, lo::Bool, ::Type{T}) where {T<:AbstractFloat}
+    r, c = axes(A, 1), axes(A, 2)
+    blockamax = maximum(Broadcast.instantiate(Broadcast.broadcasted(
+        (x, i, j) -> _in_stored_triangle(lo, i, j) ? abs(float(x)) : zero(float(x)), A, r, c')))
+    isfinite(blockamax) || throw(ArgumentError("input matrix must be finite"))
+    limit = convert(typeof(blockamax), floatmax(T))
+    dest = similar(A, T, size(A))
+    if !(blockamax > limit)
+        dest .= ifelse.(_in_stored_triangle.(lo, r, c'), A, zero(T))
+        return (dest, 1f0)
+    end
+    scale = Float32(blockamax / limit)
+    scale * limit < blockamax && (scale = nextfloat(scale))
+    isfinite(scale) ||
+        throw(ArgumentError("A block of the input matrix has values too large for $T storage with a Float32 scale"))
+    s = convert(typeof(blockamax), scale)
+    dest .= ifelse.(_in_stored_triangle.(lo, r, c'), A ./ s, zero(T))
+    return (dest, scale)
+end
+
 function _triangular_mixedprec(::Type{C}, A::AbstractMatrix, uplo::Char, precisions::AbstractVector{DataType}) where {C}
     n = size(A, 1)
     T_Base = precisions[end]
     if length(precisions) == 1 || n == 1
-        # tril!(copy(A)), not tril(A): from Julia 1.11 tril of a view goes through
-        # copytrito! to LAPACK.lacpy!, a CPU call that fails for a view of a GPU
-        # array. copy gives an array of the parent's type, whose tril! runs on its
-        # device (as tril did on Julia 1.10). The same holds in tiledtrimixedprec.jl
-        # and adaptive.jl.
-        base, base_scale = _quantize_mixedprec_block(uplo == 'L' ? tril!(copy(A)) : triu!(copy(A)), T_Base)
+        # Masked broadcasts, not tril(A): from Julia 1.11 tril of a view goes through
+        # copytrito! to LAPACK.lacpy!, a CPU call that fails for a view of a GPU array.
+        # tiledtrimixedprec.jl and adaptive.jl take tril!(copy(A)) for the same reason.
+        base, base_scale = _quantize_triangle_block(A, uplo == 'L', T_Base)
         return C{T_Base}(nothing, nothing, nothing, 1f0, base_scale, base, uplo, n)
     end
     mid = _rec_split(n)

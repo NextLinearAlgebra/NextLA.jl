@@ -1,6 +1,28 @@
 # The block helpers (src/mxp/core/blocks.jl): argument checks and storing blocks with their scale. Helpers: test/setup/mxp.jl.
 
+# A leaf built from the stored triangle (_quantize_triangle_block) equals tril!/triu! then _quantize_mixedprec_block,
+# scaled or not, from a matrix or a view, with junk in the other half; Inf in the stored half throws.
+function _mxp_tri_block_check(AT)
+    @testset "leaf from the stored triangle, $S into $T, n=$n, lo=$lo, view=$v, scaled=$sc" for S in backend_types(AT, (Float16, Float32, Float64)),
+            T in backend_types(AT, (Float16, Float32, Float64)), n in (33, 1024), lo in (true, false), v in (false, true), sc in (false, true)
+        x = 4 * Float64(floatmax(T))
+        sc && !(x < floatmax(S)) && continue   # a scale only where S holds a value past T's range
+        R = S.(mxp_rand(Float64, n + 1, n) .* (sc ? x : 1))
+        lo ? (R[1:n, :] .= ifelse.((1:n) .< (1:n)', S(NaN), R[1:n, :])) : (R[1:n, :] .= ifelse.((1:n) .> (1:n)', S(NaN), R[1:n, :]))
+        D = mxp_on(AT, R)
+        X = v ? view(D, 1:n, :) : mxp_on(AT, R[1:n, :])
+        q, s = MixedPrecision._quantize_triangle_block(X, lo, T)
+        q0, s0 = MixedPrecision._quantize_mixedprec_block((lo ? tril : triu)(R[1:n, :]), T)
+        @test Array(q) == q0 && s == s0 && (s != 1) == sc
+        AT === Array || @test q isa AT
+        R[lo ? n : 1, lo ? 1 : n] = S(Inf)
+        @test_throws "must be finite" MixedPrecision._quantize_triangle_block(mxp_on(AT, R[1:n, :]), lo, T)
+    end
+end
+
 cpu_wanted() && @testset "block helpers [CPU]" begin
+    _mxp_tri_block_check(Array)
+
     @testset "leaves narrower than Float32 are refused, $S input" for S in test_types((Float64,))
         @test_throws "leaf precision" FullMixedPrec(rand(S, 4, 4); precisions=DataType[Float16])
         @test_throws "leaf precision" SymmMixedPrec(rand(S, 4, 4), 'L'; precisions=DataType[Float16, Float16])
@@ -157,6 +179,8 @@ end
 
 # On each GPU backend: the same helpers on device blocks.
 @testset "block helpers [$name]" for (name, AT, _) in filter(b -> b[1] != "CPU", MXP_BACKENDS)
+    _mxp_tri_block_check(AT)
+
     @testset "a solve that outgrows a scaled Float16 block" begin
         blk = AT(fill(Float16(100), 2, 2))
         s = MixedPrecision._solve_mixedprec_offdiag_block!(W -> (W .*= 1000), blk, 4f0, Float32)

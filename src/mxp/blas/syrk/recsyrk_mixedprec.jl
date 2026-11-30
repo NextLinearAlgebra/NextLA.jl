@@ -6,7 +6,9 @@
 
 Computes `C = alpha * A * transpose(A) + beta * C` in place on the stored triangle (`C.uplo`)
 of the `n × n` `SymmMixedPrec` `C`, where `A` is `n × k`. It walks `C`'s block tree: each
-off-diagonal block takes one GEMM, and each leaf the dense `recsyrk!`. A
+off-diagonal block takes one GEMM, and each leaf the dense `recsyrk!`.
+A `Float64` leaf updated by `Float16` or `Float32` `A` instead takes `A * transpose(A)` in
+`Float32` (summed in `Float32`) and adds it into the leaf in `Float64`. A
 block stored with a scale factor `s` holds `C / s`, so its update uses `alpha / s`; an
 off-diagonal block with less range than `Float32` is updated in a `Float32` copy (in place,
 still summed in `Float32`, when it and `A` are `Float16`) and stored back with its scale raised
@@ -38,7 +40,26 @@ end
 function _recsyrk_mixed!(alpha::Number, A::AbstractMatrix, beta::Number, C::SymmMixedPrec;
                         parallel::Bool)
     if C.Base !== nothing
-        recsyrk!(alpha / C.Base_scale, A, beta, C.Base; uplo=C.uplo)
+        B = C.Base
+        if eltype(B) == Float64 && eltype(A) in (Float16, Float32)
+            # A Float64 leaf updated by narrower rows: the product A*A' runs in Float32 (Float16 A on tensor cores,
+            # Float32 sums) and is added into the Float64 leaf, which is never rounded (the paper's code rounds the
+            # leaf to Float32 for the update and back). The rows are already Float32 or narrower, so in the mixed
+            # Cholesky the Float32 sums leave the error unchanged, at the speed of a Float32 update.
+            P = _scratch(B, Float32, size(B), :syrk_leaf_product)
+            recsyrk!(1f0, A, 0f0, P, size(P, 1); uplo=C.uplo)
+            a, b, lo = Float64(alpha) / Float64(C.Base_scale), Float64(beta), C.uplo == 'L'
+            # beta = 0 does not read the leaf, as BLAS syrk (0 * NaN would be NaN). The mask stays inside each
+            # fused broadcast, so it is computed on the device, not as a host BitMatrix.
+            r, c = axes(B, 1), axes(B, 2)'
+            if iszero(b)
+                B .= ifelse.(_in_stored_triangle.(lo, r, c), a .* P, B)
+            else
+                B .= ifelse.(_in_stored_triangle.(lo, r, c), b .* B .+ a .* P, B)
+            end
+            return C
+        end
+        recsyrk!(alpha / C.Base_scale, A, beta, B; uplo=C.uplo)
         return C
     end
 

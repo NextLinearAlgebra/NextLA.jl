@@ -8,13 +8,19 @@ const MXP_SYRK_PRECISIONS = (DataType[Float32], DataType[Float32, Float32], Data
 
 _mxp_syrk_err(C, ref, uplo) = mxp_relerr(mxp_tri(uplo, Float64.(Array(reconstruct_matrix(C)))), mxp_tri(uplo, ref))
 
+# Whether each element of C sits in a leaf block.
+_mxp_leaf_mask!(M, C, o) = C.Base !== nothing ? (M[o .+ (1:size(C, 1)), o .+ (1:size(C, 1))] .= true; M) :
+                           (_mxp_leaf_mask!(M, C.A11, o); _mxp_leaf_mask!(M, C.A22, o + size(C.A11, 1)))
+
 # Per element (Higham 2002, §3.5): rounding in each block's storage type plus a k-term product in its compute type.
 function _mxp_syrk_ok(C, alpha, A, beta, C0)
-    E = mxp_eltype_map(C)
+    E, leaf = mxp_eltype_map(C), _mxp_leaf_mask!(falses(size(C)), C, 0)
     Ad, C0d, a, b = Float64.(A), Float64.(C0), Float64(alpha), Float64(beta)
     G = abs(a) .* (abs.(Ad) * transpose(abs.(Ad)))
     ref = a .* (Ad * transpose(Ad)) .+ b .* C0d
-    uc = map(T -> mxp_u(T == Float16 ? Float32 : T), E)   # a Float16 block's update sums in Float32 (in place or in a copy)
+    # Float16 blocks, and Float64 leaves updated by Float16 or Float32 A, sum in Float32
+    narrow = eltype(A) in (Float16, Float32)
+    uc = map((T, l) -> mxp_u(T == Float16 || (T == Float64 && l && narrow) ? Float32 : T), E, leaf)
     bound = MXP_LAMBDA .* (mxp_u.(E) .* (G .+ abs(b) .* abs.(C0d)) .+ (size(A, 2) + 1) .* uc .* G)
     return all(abs.(Float64.(Array(reconstruct_matrix(C))) .- ref) .<= bound)
 end
@@ -45,8 +51,10 @@ function _mxp_syrk_more(AT, name)
 
     # Big sizes and multiples with k = n; at 300 a single leaf recurses inside the leaf.
     @testset "n = k = $n, precisions=$P, uplo=$uplo" for (n, P) in test_cases((:n, nothing), ((300, DataType[Float32]),
-            (600, DataType[Float16, Float16, Float32]), (1200, DataType[Float16, Float16, Float32]), (2400, DataType[Float16, Float16, Float32]))),
+            (600, DataType[Float16, Float16, Float32]), (1200, DataType[Float16, Float16, Float32]), (2400, DataType[Float16, Float16, Float32]),
+            (600, DataType[Float16, Float32, Float64]), (1200, DataType[Float16, Float32, Float64]), (2400, DataType[Float16, Float32, Float64]))),
             uplo in test_flags(:uplo, ('L', 'U'))
+        supports_float64(AT) || Float64 ∉ P || continue
         A, C0 = mxp_rand(Float32, n, n), mxp_spd(Float32, n)
         C = SymmMixedPrec(mxp_on(AT, copy(C0)), uplo; precisions=P)
         recsyrk!(1.5f0, mxp_on(AT, A), 0.5f0, C)
@@ -65,6 +73,17 @@ function _mxp_syrk_more(AT, name)
         C = SymmMixedPrec(mxp_on(AT, copy(C0)), uplo; precisions=P)
         recsyrk!(one(T), mxp_on(AT, zeros(T, n, 0)), T(0.5), C)
         @test _mxp_syrk_err(mxp_host(C), 0.5 .* Float64.(C0), uplo) <= mxp_tol(Float16, 1)
+    end
+
+    # Float32 sums into a Float64 leaf: beta = 0 does not read the leaf, as BLAS syrk (a NaN there stays out).
+    supports_float64(AT) && @testset "beta = 0 does not read a Float64 leaf, $TA A, uplo=$uplo" for TA in backend_types(AT, (Float16, Float32)),
+            uplo in test_flags(:uplo, ('L', 'U'))
+        n, k = 45, 8
+        C = SymmMixedPrec(mxp_on(AT, mxp_spd(Float64, n)), uplo; precisions=DataType[Float16, Float32, Float64])
+        foreach(L -> copyto!(L, (uplo == 'L' ? tril : triu)(fill(NaN, size(L)))), _mxp_syrk_leaves(C))
+        A = TA.(mxp_rand(Float64, n, k))
+        recsyrk!(1.0, mxp_on(AT, A), 0.0, C)
+        @test _mxp_syrk_err(mxp_host(C), Float64.(A) * transpose(Float64.(A)), uplo) <= mxp_tol(Float16, k + 1)
     end
 
     # Float16 and Float32 A into Float16 blocks at two levels.
