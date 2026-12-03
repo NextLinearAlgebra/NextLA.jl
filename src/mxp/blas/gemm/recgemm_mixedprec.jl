@@ -51,10 +51,10 @@ holds `C / s`, so its update uses `alpha / s`. Operands wider than a `Float16` o
 block are rounded to `Float16` first, each with a scale, so the product runs on `Float16` tensor
 cores with `Float32` sums; that block is then updated in place (otherwise an off-diagonal block
 with less range than `Float32` is updated in a `Float32` copy) and stored back with its scale
-raised when the update took it past `floatmax` of its type; a leaf keeps its scale. When the
-top-level off-diagonal blocks are narrower than `Float32`, the `Float32` GEMMs may run on TF32
-tensor cores on CUDA (inputs rounded to a 10-bit fraction, as `Float16` storage rounds). Both
-keep the error within `Float16`'s unit roundoff, which the `Float16` blocks already cost. With `parallel`, the four
+raised when the update took it past `floatmax` of its type; a leaf keeps its scale. This keeps
+the error within `Float16`'s unit roundoff, which the `Float16` blocks already cost. The `Float32`
+GEMMs run in `Float32`; only inside the mixed-precision `lu_recursive!`, whose TF32 scope they
+inherit, may they run on TF32 tensor cores on CUDA. With `parallel`, the four
 quadrant updates of the top level run as concurrent tasks (`@async`): on a GPU each task has its
 own stream, so their kernels can overlap; on the CPU they take turns and leave the cores to BLAS.
 
@@ -79,9 +79,9 @@ true
 """
 function recgemm!(alpha, A::AbstractMatrix, B::AbstractMatrix, beta, C::FullMixedPrec;
                   parallel::Bool=(size(C, 1) > RECGEMM_PARALLEL_THRESHOLD))
-    # With narrow top-level blocks their storage sets the error, so the Float32 GEMMs may use TF32 (measured
-    # 2026-11-29: [F16, F32] at n = 16384, error 1.5e-4 to 3.3e-4, below Float16's unit roundoff 4.9e-4).
-    return _with_tf32(() -> _recgemm_mixed!(alpha, A, B, beta, C, parallel), _top_narrow(C))
+    # No TF32 scope of its own: the Float32 GEMMs stay Float32, as #1-#7 (user, 2026-12-03); inside the mixed LU
+    # they keep the LU's TF32 scope.
+    return _recgemm_mixed!(alpha, A, B, beta, C, parallel)
 end
 
 function _recgemm_mixed!(alpha, A, B, beta, C::FullMixedPrec, parallel::Bool)

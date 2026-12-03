@@ -60,7 +60,8 @@ function _recsyrk_mixed!(alpha::Number, A::AbstractMatrix, beta::Number, C::Symm
             end
             return C
         end
-        recsyrk!(alpha / C.Base_scale, A, beta, B; uplo=C.uplo)
+        # The dense SYRK on the leaf with 4096-row leaves, as the other branches' mixed SYRK (not its default 256).
+        recsyrk!(alpha / C.Base_scale, A, beta, B, 4096; uplo=C.uplo)
         return C
     end
 

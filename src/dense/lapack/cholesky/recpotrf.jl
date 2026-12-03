@@ -14,8 +14,9 @@ for `uplo = 'L'`, or `A = Uᵀ * U` with `U` in the upper triangle for `'U'`.
 The recursion splits `A` into a 2x2 block scheme and stops once a sub-block is
 `block_size` or smaller, at which point it falls back to [`potrf!`](@ref).
 
-The panel solve always goes through [`unified_rectrxm!`](@ref), the portable
-triangular solve, so the routine is not tied to the CPU. The rank-k update uses
+The panel solve goes through [`trsm!`](@ref) (one vendor call on CUDA, the portable
+recursive [`unified_rectrxm!`](@ref) elsewhere); `Float16` takes `unified_rectrxm!`
+directly, as no vendor library has a `Float16` TRSM. The rank-k update uses
 `syrk!`, which reaches BLAS or the vendor library; `syrk!` has no `Float16`
 method, so half precision takes [`recsyrk!`](@ref).
 
@@ -69,7 +70,8 @@ function _potrf_recursive!(A, block_size, uplo::Char, offset::Int)
     if uplo == 'L'
         # L21 = A21 * L11⁻ᵀ, then A22 -= L21 * L21ᵀ
         A21 = @view A[(n1 + 1):end, 1:n1]
-        unified_rectrxm!('R', 'L', 'T', 'N', one(eltype(A11)), 'S', A11, A21)
+        eltype(A11) == Float16 ? unified_rectrxm!('R', 'L', 'T', 'N', one(eltype(A11)), 'S', A11, A21) :
+                                 trsm!('R', 'L', 'T', 'N', one(eltype(A11)), A11, A21)
         if eltype(A21) == Float16
             recsyrk!(-1.0, A21, 1.0, A22)
         else
@@ -78,7 +80,8 @@ function _potrf_recursive!(A, block_size, uplo::Char, offset::Int)
     else
         # U12 = U11⁻ᵀ * A12, then A22 -= U12ᵀ * U12
         A12 = @view A[1:n1, (n1 + 1):end]
-        unified_rectrxm!('L', 'U', 'T', 'N', one(eltype(A11)), 'S', A11, A12)
+        eltype(A11) == Float16 ? unified_rectrxm!('L', 'U', 'T', 'N', one(eltype(A11)), 'S', A11, A12) :
+                                 trsm!('L', 'U', 'T', 'N', one(eltype(A11)), A11, A12)
         if eltype(A12) == Float16
             recsyrk!(-1.0, copy(transpose(A12)), 1.0, A22; uplo='U')
         else

@@ -240,7 +240,7 @@ _rec_solve_leaf!(side, uplo, A, B, unitdiag) = _trxm_base!('S', side, uplo, A, B
 _rec_solve_update!(C, X, Y) = GEMM_SUB!(C, X, Y)
 # The same for the multiply recursion: the leaf multiply, the update C += X*Y (GEMM_ADD! argument
 # order), and the widest leaf the leaf method can take. The portable multiply kernels index one
-# 16-row tile; the CUDA extension's cuBLAS leaf takes any size, so it raises the leaf to 256.
+# 16-row tile; the CUDA extension's cuBLAS leaf keeps that size too.
 _rec_mult_leaf!(side, uplo, A, B, unitdiag) = _trxm_base!('M', side, uplo, A, B, unitdiag)
 _rec_mult_update!(X, Y, C) = GEMM_ADD!(X, Y, C)
 _rec_mult_leafmax(A, B) = 16

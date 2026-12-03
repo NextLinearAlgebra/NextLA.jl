@@ -587,8 +587,8 @@ end
 
 # gemm! on Float32 device matrices, views and transposes: a cuBLAS GEMM. The generic method calls
 # mul!, which for a view of a CuArray reaches GPUArrays' generic matmul kernel, 13-15x slower
-# than cuBLAS (the recursive Float32 SYRK is built on it). Float64 keeps mul!: there cuBLAS
-# measured slightly slower on the recursive SYRK (0.88-0.90x on the GB10).
+# than cuBLAS (the recursive Float32 SYRK is built on it). Float64 also goes to cuBLAS (Dgemm),
+# as in the other branches (method below).
 function NextLA.gemm!(C::CUDA.StridedCuMatrix{Float32}, A::AbstractMatrix{Float32}, B::AbstractMatrix{Float32},
                       alpha::Number, beta::Number)
     Am, tA = _untrans(A)
@@ -645,6 +645,8 @@ end
 # above), so this covers Float16, Float64, ComplexF32 and ComplexF64.
 # Float16 goes to cuBLAS on every call, shared buffer or not: mul! sums Float16 in Float16 (CUDA.jl's
 # gemmExComputeType picks CUBLAS_COMPUTE_16F), where the library's rule is Float32 sums (gemmEx!, compute 32F).
+# Float64 goes to cuBLAS Dgemm on every call too, as in the other branches (user, 2026-12-03); mul! would take
+# cublasGemmEx with 64F compute.
 function NextLA.gemm!(C::CUDA.StridedCuMatrix{T}, A::AbstractMatrix{T}, B::AbstractMatrix{T},
                       alpha::Number, beta::Number) where {T<:Union{Float16,Float64,ComplexF32,ComplexF64}}
     Am, tA = _untrans(A)
@@ -654,6 +656,7 @@ function NextLA.gemm!(C::CUDA.StridedCuMatrix{T}, A::AbstractMatrix{T}, B::Abstr
         # Operands that really overlap the output are left to mul!, which refuses them.
         apart = !(Base.mightalias(C, Am) && _may_overlap(C, Am)) && !(Base.mightalias(C, Bm) && _may_overlap(C, Bm))
         T == Float16 && apart && return NextLA.gemmEx!(tA, tB, 1f0 * alpha, Am, Bm, 1f0 * beta, C; compute_type=Float32)
+        T == Float64 && apart && return _cublas_gemm!(tA, tB, Float64(alpha), Am, Bm, Float64(beta), C)
         shared && apart && return _cublas_gemm!(tA, tB, T(alpha), Am, Bm, T(beta), C)
     end
     return invoke(NextLA.gemm!, Tuple{AbstractMatrix,AbstractMatrix,AbstractMatrix,Number,Number}, C, A, B, alpha, beta)

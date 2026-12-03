@@ -65,30 +65,15 @@ function _syrk_dispatch!(
             syrk!(uplo, 'N', TC(alpha), A, TC(beta), C)
         elseif TA == Float16 && TC in (Float16, Float32)
             _syrk_half_tri!(uplo, alpha, A, beta, C)
-        elseif TC in (Float32, Float64, ComplexF32, ComplexF64)
-            # A and C differ in type: compute in C's type, as the branch's
-            # recsyrk_dev.jl does. A wider C takes A widened exactly, a
-            # narrower one takes A rounded once; C itself is never rounded.
-            # The Float32 fallback below used to take these, rounding a
-            # Float64 C to Float32 and throwing on mismatched complex types.
-            syrk!(uplo, 'N', TC(alpha), TC.(A), TC(beta), C)
         else
-            compute_type = Float32
-
-            C_temp = (TC == compute_type) ? C : compute_type.(C)
-
-            if TA == Float32
-                syrk!(uplo, 'N', compute_type(alpha), A, compute_type(beta), C_temp)
-            elseif TA == Float16
-                _syrk_half_tri!(uplo, alpha, A, beta, C_temp)
-            else
-                A_temp = compute_type.(A)
-                syrk!(uplo, 'N', compute_type(alpha), A_temp, compute_type(beta), C_temp)
-            end
-
-            if C !== C_temp
-                copy!(C, C_temp)
-            end
+            # A and C differ in type: compute in the wider of the two (at least Float32), as the other branches
+            # (#2's recsyrk.jl, #4/#7's ext/cuda/syrk.jl; user, 2026-12-03). Widening is exact, so only the result
+            # is rounded, once, on the copy back; the other triangle of C goes out and back unchanged.
+            W = promote_type(Float32, TA, TC)
+            A_W = TA == W ? A : W.(A)
+            C_W = TC == W ? C : W.(C)
+            syrk!(uplo, 'N', W(alpha), A_W, W(beta), C_W)
+            C_W === C || copyto!(C, C_W)
         end
 
     elseif op === :GEMM
@@ -98,13 +83,13 @@ function _syrk_dispatch!(
         elseif TA == Float16 && TB == Float16 && TC in (Float16, Float32)
             _syrk_half_gemm!(alpha, A, B, beta, C)
         else
-            A_final = (TA == TC) ? A : TC.(A)
-            B_final = (TB == TC) ? B : TC.(B)
-            if TC in (Float32, Float64, ComplexF32, ComplexF64)
-                gemm!('N', 'T', TC(alpha), A_final, B_final, TC(beta), C)
-            else
-                _syrk_half_gemm!(alpha, A_final, B_final, beta, C)
-            end
+            # Mixed types: a GEMM in the widest of them (at least Float32), C rounded once on the copy back, as #7.
+            W = promote_type(Float32, TA, TB, TC)
+            A_W = TA == W ? A : W.(A)
+            B_W = TB == W ? B : W.(B)
+            C_W = TC == W ? C : W.(C)
+            gemm!('N', 'T', W(alpha), A_W, B_W, W(beta), C_W)
+            C_W === C || copyto!(C, C_W)
         end
     end
 end
@@ -182,8 +167,8 @@ function recsyrk!(
     uplo in ('L', 'U') || throw(ArgumentError("uplo must be 'L' or 'U', got '$uplo'"))
     isempty(C) && (size(A, 1) == size(C, 1) == size(C, 2) ||
         throw(DimensionMismatch("recsyrk!: A has $(size(A, 1)) rows, C is $(size(C, 1))×$(size(C, 2))")); return C)   # n = 0: nothing to update
-    # Spawn when the first half has the work, the rule the mixed-precision SYRK uses.
-    should_parallelize = _rec_split(size(C, 1)) > RECSYRK_PARALLEL_THRESHOLD
+    # Spawn when C has more than RECSYRK_PARALLEL_THRESHOLD rows, as vicki-development's recsyrk! does.
+    should_parallelize = size(C, 1) > RECSYRK_PARALLEL_THRESHOLD
     _recsyrk_impl!(alpha, A, beta, C, threshold, uplo, parallel=should_parallelize)
     return C
 end
