@@ -81,8 +81,8 @@ matrices are random and made well conditioned: `n` added to the diagonal (triang
 - The time is the fastest of at least 2 calls, with the device synchronized, so a first call that
   compiles never stands alone. More calls are made, up to `--reps`, only while they are short: the
   timing stops once a call takes more than 0.3 s or the calls add up to 1 s.
-- Every size runs, however long it takes. `Float64` is slow on some GPUs (about 400 GFLOP/s on a GB10),
-  so a full run with `Float64` up to `n = 32768` takes hours there; `--n`, `--types` or `--tmax`
+- Every size runs, however long it takes. `Float64` is much slower than `Float32` on many GPUs,
+  so a full run with `Float64` up to `n = 32768` can take hours there; `--n`, `--types` or `--tmax`
   make it shorter.
 - On CUDA, each size first waits until no other process uses the GPU.
 - Random inputs are seeded per size (`Random.seed!` and `CUDA.seed!`).
