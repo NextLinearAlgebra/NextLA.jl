@@ -52,6 +52,10 @@ _syrk_half_gemm!(alpha, A, B, beta, C) =
     _half_gemm_ok(C) ? gemmEx!('N', 'T', alpha, A, B, beta, C; compute_type=Float32) :
                        _half_gemm_widened!('N', 'T', alpha, A, B, beta, C)   # Metal, oneAPI (B50)
 
+# A Transpose/Adjoint, or a view of one: BLAS syrk! refuses it (its columns are not contiguous), so the mixed-type
+# branch of _syrk_dispatch! copies it. Plain arrays and views of them are passed as they are.
+_lazy_transposed(A) = A isa Union{Transpose, Adjoint} || (A isa SubArray && _lazy_transposed(parent(A)))
+
 function _syrk_dispatch!(
     op::Symbol,
     alpha::Number, A::AbstractMatrix, B::AbstractMatrix, beta::Number, C::AbstractMatrix,
@@ -70,7 +74,8 @@ function _syrk_dispatch!(
             # (#2's recsyrk.jl, #4/#7's ext/cuda/syrk.jl; user, 2026-12-03). Widening is exact, so only the result
             # is rounded, once, on the copy back; the other triangle of C goes out and back unchanged.
             W = promote_type(Float32, TA, TC)
-            A_W = TA == W ? A : W.(A)
+            # A transposed A (a Transpose/Adjoint or a view of one) is copied: BLAS takes only contiguous columns.
+            A_W = TA == W && !_lazy_transposed(A) ? A : W.(A)
             C_W = TC == W ? C : W.(C)
             syrk!(uplo, 'N', W(alpha), A_W, W(beta), C_W)
             C_W === C || copyto!(C, C_W)
