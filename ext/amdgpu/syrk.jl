@@ -52,6 +52,7 @@ function _syrk_batched_native!(uplo::Char,
                                C::AMDGPU.StridedROCArray{<:Any, 3})
     size(A, 3) == size(C, 3) || size(A, 3) == 1 ||
         throw(DimensionMismatch("syrk_batched!: A and C batch sizes are incompatible"))
+    size(C, 3) == 0 && return C   # an empty batch: nothing to read (B51)
     n, k = NextLA._syrk_dims(uplo, trans, @view(A[:, :, 1]), @view(C[:, :, 1]))
     lda = max(1, stride(A, 2))
     ldc = max(1, stride(C, 2))
@@ -69,6 +70,7 @@ function NextLA.syrk!(uplo::Char,
                       A::AMDGPU.StridedROCMatrix{<:Any},
                       beta,
                       C::AMDGPU.StridedROCMatrix{<:Any})
+    uplo, trans = uppercase(uplo), uppercase(trans)   # flags in either case, as BLAS and LAPACK take them
     return _syrk_native!(uplo, trans, alpha, A, beta, C)
 end
 
@@ -78,6 +80,7 @@ function NextLA.syrk_batched!(uplo::Char,
                               A::AbstractVector{<:AMDGPU.ROCArray{<:Any, 2}},
                               beta,
                               C::AbstractVector{<:AMDGPU.ROCArray{<:Any, 2}})
+    uplo, trans = uppercase(uplo), uppercase(trans)   # flags in either case, as BLAS and LAPACK take them
     return _syrk_batched_native!(uplo, trans, alpha, A, beta, C)
 end
 
@@ -87,5 +90,6 @@ function NextLA.syrk_batched!(uplo::Char,
                               A::AMDGPU.StridedROCArray{<:Any, 3},
                               beta,
                               C::AMDGPU.StridedROCArray{<:Any, 3})
+    uplo, trans = uppercase(uplo), uppercase(trans)   # flags in either case, as BLAS and LAPACK take them
     return _syrk_batched_native!(uplo, trans, alpha, A, beta, C)
 end

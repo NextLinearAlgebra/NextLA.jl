@@ -9,7 +9,7 @@ const NATIVE_STRIDED_BATCHED_TYPES = Union{Float32, Float64, ComplexF32, Complex
 @inline NextLA.supports_pointer_batched(::Type{<:AMDGPU.ROCBackend}) = true
 
 @inline _rocblas_datatype(::Type{Float16}) = rocBLAS.rocblas_datatype_f16_r
-@inline _rocblas_datatype(::Type{NextLA._BFloat16}) = rocBLAS.rocblas_datatype_bf16_r
+@inline _rocblas_datatype(::Type{NextLA.BFloat16}) = rocBLAS.rocblas_datatype_bf16_r
 @inline _rocblas_datatype(::Type{Float32}) = rocBLAS.rocblas_datatype_f32_r
 @inline _rocblas_datatype(::Type{Float64}) = rocBLAS.rocblas_datatype_f64_r
 @inline _rocblas_datatype(::Type{ComplexF32}) = rocBLAS.rocblas_datatype_f32_c
@@ -33,7 +33,7 @@ end
 @inline NextLA._build_batch_ptrs(batch::AbstractVector{<:AMDGPU.StridedROCMatrix}) =
     _device_batch_strided(batch)
 
-# SYRK entry points, added with src/syrk/. rocBLAS is the only backend
+# SYRK entry points, added with src/dense/blas/syrk/. rocBLAS is the only backend
 # with a native batched SYRK in both layouts.
 @inline _rocblas_syrk_fname(::Type{Float32}, ::Val{:single}) = rocBLAS.rocblas_ssyrk_64
 @inline _rocblas_syrk_fname(::Type{Float64}, ::Val{:single}) = rocBLAS.rocblas_dsyrk_64

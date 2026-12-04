@@ -17,6 +17,7 @@ function NextLA.syrk!(uplo::Char,
                       A::Metal.MtlArray{<:Any, 2},
                       beta,
                       C::Metal.MtlArray{<:Any, 2})
+    uplo, trans = uppercase(uplo), uppercase(trans)   # flags in either case, as BLAS and LAPACK take them
     NextLA._syrk_dims(uplo, trans, A, C)
     if _supports_mps_matmul(eltype(A), eltype(A), eltype(C))
         return MPS.matmul!(
@@ -48,6 +49,8 @@ function NextLA.syrk_batched!(uplo::Char,
                               A::Metal.MtlArray{<:Any, 3},
                               beta,
                               C::Metal.MtlArray{<:Any, 3})
+    uplo, trans = uppercase(uplo), uppercase(trans)   # flags in either case, as BLAS and LAPACK take them
+    size(C, 3) == 0 && return C   # an empty batch: nothing to read (B51)
     NextLA._syrk_dims(uplo, trans, @view(A[:, :, 1]), @view(C[:, :, 1]))
     @warn "syrk_batched! falling back to batched gemm!" backend = "Metal" layout = :strided
     return NextLA.gemm_batched!(trans, trans == 'N' ? 'T' : 'N', alpha, A, A, beta, C)
@@ -59,6 +62,7 @@ function NextLA.syrk_batched!(uplo::Char,
                               A::MtlMatrixBatchView,
                               beta,
                               C::MtlMatrixBatchView)
+    uplo, trans = uppercase(uplo), uppercase(trans)   # flags in either case, as BLAS and LAPACK take them
     throw(ArgumentError("Metal batched SYRK does not support 3D MtlArray views; use dense MtlArray batches"))
 end
 
@@ -68,6 +72,7 @@ function NextLA.syrk_batched!(uplo::Char,
                               A::AbstractVector{<:Metal.MtlArray{<:Any, 2}},
                               beta,
                               C::AbstractVector{<:Metal.MtlArray{<:Any, 2}})
+    uplo, trans = uppercase(uplo), uppercase(trans)   # flags in either case, as BLAS and LAPACK take them
     length(A) == length(C) || throw(DimensionMismatch("syrk_batched!: matrix batches must have matching lengths"))
     @warn "syrk_batched! falling back to batched gemm!" backend = "Metal" layout = :pointer
     isempty(A) || NextLA._syrk_dims(uplo, trans, A[1], C[1])

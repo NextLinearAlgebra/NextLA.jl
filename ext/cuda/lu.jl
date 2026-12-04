@@ -12,6 +12,15 @@ for (bname, fname, elty) in ((:cusolverDnSgetrf_bufferSize, :cusolverDnSgetrf, :
                              (:cusolverDnCgetrf_bufferSize, :cusolverDnCgetrf, :ComplexF32),
                              (:cusolverDnZgetrf_bufferSize, :cusolverDnZgetrf, :ComplexF64))
     @eval function NextLA._lu_leaf!(A::CUDA.StridedCuMatrix{$elty})
+        if _rowstrided(A)   # cuSOLVER takes one leading dimension: factor a contiguous copy
+            Ac = copy(A)
+            try
+                NextLA._lu_leaf!(Ac)
+            finally
+                A .= Ac
+            end
+            return A
+        end
         m, n = size(A)
         lda = max(1, stride(A, 2))
         dh = CUSOLVER.dense_handle()

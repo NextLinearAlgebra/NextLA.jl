@@ -251,6 +251,8 @@ function NextLA.gemm_batched!(transA::Char,
                               B::AbstractVector{<:CUDA.CuArray{T,2}},
                               beta,
                               C::AbstractVector{<:CUDA.CuArray{T,2}}) where {T}
+    transA, transB = uppercase(transA), uppercase(transB)   # BLAS takes either case
+    isempty(A) && (NextLA._check_batch_lengths(A, B, C); return C)   # an empty batch: nothing to do
     # CUBLAS.gemm_batched! covers only the five native types. A plain CuArray is
     # a StridedCuMatrix too, but this signature is the more specific of the two,
     # so BFloat16 landed here and raised a MethodError instead of reaching the
@@ -262,7 +264,16 @@ function NextLA.gemm_batched!(transA::Char,
               AbstractVector{<:CUDA.StridedCuMatrix{T}},Any,
               AbstractVector{<:CUDA.StridedCuMatrix{T}}},
         transA, transB, alpha, A, B, beta, C)
+    _batch_uniform(A, B, C) || return _gemm_batched_each!(transA, transB, alpha, A, B, beta, C)
     return CUBLAS.gemm_batched!(transA, transB, alpha, A, B, beta, C)
+end
+
+function _gemm_batched_each!(transA, transB, alpha, A, B, beta, C)
+    NextLA._check_batch_lengths(A, B, C)
+    for i in eachindex(A, B, C)
+        NextLA.gemmEx!(transA, transB, alpha, A[i], B[i], beta, C[i])
+    end
+    return C
 end
 
 function NextLA.gemm_batched!(transA::Char,
@@ -272,8 +283,10 @@ function NextLA.gemm_batched!(transA::Char,
                               B::AbstractVector{<:CUDA.StridedCuMatrix{T}},
                               beta,
                               C::AbstractVector{<:CUDA.StridedCuMatrix{T}}) where {T}
+    transA, transB = uppercase(transA), uppercase(transB)   # BLAS takes either case
     NextLA._check_batch_lengths(A, B, C)
     isempty(A) && return C
+    _batch_uniform(A, B, C) || return _gemm_batched_each!(transA, transB, alpha, A, B, beta, C)
 
     m, n, k, lda, ldb, ldc = NextLA._gemm_dims(transA, transB, A[1], B[1], C[1])
 
@@ -306,6 +319,13 @@ function NextLA.gemm_batched!(transA::Char,
                               B::CUDA.StridedCuArray{<:Any,3},
                               beta,
                               C::CUDA.StridedCuArray{<:Any,3})
+    transA, transB = uppercase(transA), uppercase(transB)   # BLAS takes either case
+    if _rowstrided(A) || _rowstrided(B) || _rowstrided(C)
+        Cc = _contig(C)
+        CUBLAS.gemm_strided_batched!(transA, transB, alpha, _contig(A), _contig(B), beta, Cc)
+        Cc === C || (C .= Cc)
+        return C
+    end
     return CUBLAS.gemm_strided_batched!(transA, transB, alpha, A, B, beta, C)
 end
 
@@ -320,6 +340,7 @@ function NextLA.gemm_batched_ptrs!(transA::Char,
                                    Cptrs::CUDA.CuArray,
                                    Cref::AbstractMatrix{T},
                                    batch_count::Integer) where {T}
+    transA, transB = uppercase(transA), uppercase(transB)   # BLAS takes either case
     batch_count <= 0 && return Cptrs
 
     m, n, k, lda, ldb, ldc = NextLA._gemm_dims(transA, transB, Aref, Bref, Cref)
@@ -347,6 +368,7 @@ function NextLA.gemmEx_batched_ptrs!(transA::Char,
                                      Cref::AbstractMatrix,
                                      batch_count::Integer;
                                      compute_type::Type=NextLA.default_compute_type(alpha, Aref, Bref, beta, Cref))
+    transA, transB = uppercase(transA), uppercase(transB)   # BLAS takes either case
     batch_count <= 0 && return Cptrs
 
     NextLA._check_compute_type(compute_type)
@@ -371,6 +393,7 @@ function NextLA.gemmEx_batched!(transA::Char,
                                 beta,
                                 C::AbstractVector{<:CUDA.CuArray{<:Any,2}};
                                 compute_type::Type=NextLA.default_compute_type(alpha, A, B, beta, C))
+    transA, transB = uppercase(transA), uppercase(transB)   # BLAS takes either case
     return _gemmEx_batched_vector!(transA, transB, alpha, A, B, beta, C, compute_type)
 end
 
@@ -382,6 +405,12 @@ function _gemmEx_batched_vector!(transA::Char, transB::Char, alpha,
                                  compute_type::Type)
     NextLA._check_batch_lengths(A, B, C)
     isempty(A) && return C
+    if !_batch_uniform(A, B, C)   # members that differ in size or stride: one gemmEx! each
+        for i in eachindex(A, B, C)
+            NextLA.gemmEx!(transA, transB, alpha, A[i], B[i], beta, C[i]; compute_type)
+        end
+        return C
+    end
 
     Aptrs = _unsafe_batch_strided(A)
     Bptrs = _unsafe_batch_strided(B)
@@ -409,6 +438,7 @@ function NextLA.gemmEx_batched!(transA::Char,
                                 beta,
                                 C::AbstractVector{<:CUDA.StridedCuMatrix{<:Any}};
                                 compute_type::Type=NextLA.default_compute_type(alpha, A, B, beta, C))
+    transA, transB = uppercase(transA), uppercase(transB)   # BLAS takes either case
     return _gemmEx_batched_vector!(transA, transB, alpha, A, B, beta, C, compute_type)
 end
 
@@ -420,6 +450,7 @@ function NextLA.gemmEx_batched!(transA::Char,
                                 beta,
                                 C::CUDA.StridedCuArray{<:Any,3};
                                 compute_type::Type=NextLA.default_compute_type(alpha, A, B, beta, C))
+    transA, transB = uppercase(transA), uppercase(transB)   # BLAS takes either case
     NextLA._check_compute_type(compute_type)
     m, n, k, lda, ldb, ldc, strideA, strideB, strideC, batchC =
         NextLA._strided_batch_layout(transA, transB, A, B, C)
@@ -442,15 +473,25 @@ function NextLA.gemmEx!(transA::Char,
                         beta,
                         C::CUDA.StridedCuMatrix;
                         compute_type::Type=NextLA.default_compute_type(alpha, A, B, beta, C))
+    transA, transB = uppercase(transA), uppercase(transB)   # BLAS takes either case
+    if _rowstrided(A) || _rowstrided(B) || _rowstrided(C)
+        Cc = _contig(C)
+        NextLA.gemmEx!(transA, transB, alpha, _contig(A), _contig(B), beta, Cc; compute_type)
+        Cc === C || (C .= Cc)
+        return C
+    end
     NextLA._check_compute_type(compute_type)
 
     m, n, k, lda, ldb, ldc = NextLA._gemm_dims(transA, transB, A, B, C)
     scalar_type = _cublas_scalar_type(compute_type)
+    # Inside NextLA._with_tf32 (the mixed-precision LU), a Float32 x Float32 product may use TF32 tensor cores.
+    compute = (compute_type == Float32 && eltype(A) == eltype(B) == eltype(C) == Float32 && NextLA._tf32_on()) ?
+        CUBLAS.CUBLAS_COMPUTE_32F_FAST_TF32 : _cublas_compute_type(compute_type)
 
     CUBLAS.cublasGemmEx(
         CUBLAS.handle(), transA, transB, m, n, k, CUDA.CuRef{scalar_type}(alpha),
         A, eltype(A), lda, B, eltype(B), ldb, CUDA.CuRef{scalar_type}(beta),
-        C, eltype(C), ldc, _cublas_compute_type(compute_type), CUBLAS.CUBLAS_GEMM_DEFAULT,
+        C, eltype(C), ldc, compute, CUBLAS.CUBLAS_GEMM_DEFAULT,
     )
     return C
 end
@@ -458,6 +499,12 @@ end
 function NextLA._gemm_compute!(::NextLA.TF32, transA, transB, alpha,
                                A::CUDA.StridedCuMatrix, B::CUDA.StridedCuMatrix,
                                beta, C::CUDA.StridedCuMatrix)
+    if _rowstrided(A) || _rowstrided(B) || _rowstrided(C)
+        Cc = _contig(C)
+        NextLA._gemm_compute!(NextLA.TF32(), transA, transB, alpha, _contig(A), _contig(B), beta, Cc)
+        Cc === C || (C .= Cc)
+        return C
+    end
     m, n, k, lda, ldb, ldc = NextLA._gemm_dims(transA, transB, A, B, C)
     CUBLAS.cublasGemmEx(
         CUBLAS.handle(), transA, transB, m, n, k, CUDA.CuRef{Float32}(alpha),
@@ -470,8 +517,8 @@ end
 # TF32 over a pointer batch. Without this method the generic
 # _gemm_compute_batched_ptrs!(::TF32, ...) throws "TF32 GEMM is supported only
 # on CUDA" -- on CUDA. The other two TF32 modes were overridden here and this
-# one was not, so TLR's compressed accumulation, which passes the caller's mode
-# straight through to precision_gemm_batched_ptrs!, could not use TF32 at all.
+# one was not, so a caller passing its mode straight through to
+# precision_gemm_batched_ptrs! could not use TF32 at all.
 function NextLA._gemm_compute_batched_ptrs!(::NextLA.TF32, transA, transB, alpha,
                                             Aptrs::CUDA.CuArray, Aref::AbstractMatrix,
                                             Bptrs::CUDA.CuArray, Bref::AbstractMatrix,
@@ -496,6 +543,12 @@ function NextLA._gemm_compute_batched!(::NextLA.TF32, transA, transB, alpha,
                                        C::AbstractVector{<:CUDA.StridedCuMatrix})
     NextLA._check_batch_lengths(A, B, C)
     isempty(C) && return C
+    if !_batch_uniform(A, B, C)   # members that differ in size or stride: one TF32 GEMM each
+        for i in eachindex(A, B, C)
+            NextLA._gemm_compute!(NextLA.TF32(), transA, transB, alpha, A[i], B[i], beta, C[i])
+        end
+        return C
+    end
 
     m, n, k, lda, ldb, ldc = NextLA._gemm_dims(transA, transB, A[1], B[1], C[1])
     Aptrs = _unsafe_batch_strided(A)
@@ -530,4 +583,105 @@ function NextLA._gemm_compute_batched!(::NextLA.TF32, transA, transB, alpha,
         CUBLAS.CUBLAS_COMPUTE_32F_FAST_TF32, CUBLAS.CUBLAS_GEMM_DEFAULT,
     )
     return C
+end
+
+# gemm! on Float32 device matrices, views and transposes: a cuBLAS GEMM. The generic method calls
+# mul!, which for a view of a CuArray reaches GPUArrays' generic matmul kernel, 13-15x slower
+# than cuBLAS (the recursive Float32 SYRK is built on it). Float64 also goes to cuBLAS (Dgemm),
+# as in the other branches (method below).
+function NextLA.gemm!(C::CUDA.StridedCuMatrix{Float32}, A::AbstractMatrix{Float32}, B::AbstractMatrix{Float32},
+                      alpha::Number, beta::Number)
+    Am, tA = _untrans(A)
+    Bm, tB = _untrans(B)
+    (Am isa CUDA.StridedCuMatrix && Bm isa CUDA.StridedCuMatrix) ||
+        return invoke(NextLA.gemm!, Tuple{AbstractMatrix,AbstractMatrix,AbstractMatrix,Number,Number}, C, A, B, alpha, beta)
+    return _cublas_gemm!(tA, tB, Float32(alpha), Am, Bm, Float32(beta), C)
+end
+
+# CUBLAS.gemm! with views whose rows are not consecutive copied to contiguous first (and C copied
+# back), as gemmEx! does: cuBLAS takes only unit-stride columns.
+function _cublas_gemm!(tA, tB, alpha, A, B, beta, C)
+    if _rowstrided(A) || _rowstrided(B) || _rowstrided(C)
+        Cc = _contig(C)
+        _cublas_gemm!(tA, tB, alpha, _contig(A), _contig(B), beta, Cc)
+        Cc === C || (C .= Cc)
+        return C
+    end
+    # Inside NextLA._with_tf32 a Float32 GEMM goes through gemmEx!, which then picks TF32.
+    NextLA._tf32_on() && eltype(C) == eltype(A) == eltype(B) == Float32 &&
+        return NextLA.gemmEx!(tA, tB, alpha, A, B, beta, C; compute_type=Float32)
+    return CUBLAS.gemm!(tA, tB, alpha, A, B, beta, C)
+end
+
+# The block reflector C <- H*C or H^H*C (side 'L', forward, columnwise) with cuBLAS, the same steps
+# as larfb! (W = C1^H V1 + C2^H V2; W *= T^H or T; C2 -= V2 W^H; C1 -= (W V1^H)^H), where the
+# portable code's mul!/rmul! on views reach generic kernels. Float32 and ComplexF32 only: in
+# Float64 the portable code already beats cuSOLVER ormqr and this path measured 5-12% slower.
+function NextLA._larfb_vendor!(side, trans, m, n, k, V::CUDA.StridedCuMatrix{T}, Tm::CUDA.StridedCuMatrix{T},
+                               C::CUDA.StridedCuMatrix{T}, work::CUDA.StridedCuMatrix{T}) where {T<:Union{Float32,ComplexF32}}
+    side == 'L' || return false
+    # cuBLAS takes unit-stride columns only; other views keep the portable code
+    (_rowstrided(V) || _rowstrided(Tm) || _rowstrided(C) || _rowstrided(work)) && return false
+    o = one(T)
+    W  = view(work, 1:n, 1:k)
+    C1 = view(C, 1:k, 1:n)
+    V1 = view(V, 1:k, 1:k)
+    Tb = view(Tm, 1:k, 1:k)
+    W .= conj.(transpose(C1))
+    CUBLAS.trmm!('R', 'L', 'N', 'U', o, V1, W, W)
+    m > k && CUBLAS.gemm!('C', 'N', o, view(C, k+1:m, 1:n), view(V, k+1:m, 1:k), o, W)
+    CUBLAS.trmm!('R', 'U', trans == 'N' ? 'C' : 'N', 'N', o, Tb, W, W)
+    m > k && CUBLAS.gemm!('N', 'C', -o, view(V, k+1:m, 1:k), W, o, view(C, k+1:m, 1:n))
+    CUBLAS.trmm!('R', 'L', 'C', 'U', o, V1, W, W)
+    C1 .-= conj.(transpose(W))
+    return true
+end
+
+# gemm! where the output shares a device buffer with an input but no element overlaps, as when a
+# recursion's trailing block is one column (LU at n = 2^k + 1): CUDA.jl turns a one-column view into
+# a CuArray on the parent's memory, and newer Julia versions' mul! (nightly) refuses any shared
+# buffer. Only that case goes to cuBLAS; every other call keeps mul!, and operands that really
+# overlap still reach mul!, which refuses them. Float32 already goes to cuBLAS in every case (method
+# above), so this covers Float16, Float64, ComplexF32 and ComplexF64.
+# Float16 goes to cuBLAS on every call, shared buffer or not: mul! sums Float16 in Float16 (CUDA.jl's
+# gemmExComputeType picks CUBLAS_COMPUTE_16F), where the library's rule is Float32 sums (gemmEx!, compute 32F).
+# Float64 goes to cuBLAS Dgemm on every call too, as in the other branches (user, 2026-12-03); mul! would take
+# cublasGemmEx with 64F compute.
+function NextLA.gemm!(C::CUDA.StridedCuMatrix{T}, A::AbstractMatrix{T}, B::AbstractMatrix{T},
+                      alpha::Number, beta::Number) where {T<:Union{Float16,Float64,ComplexF32,ComplexF64}}
+    Am, tA = _untrans(A)
+    Bm, tB = _untrans(B)
+    if Am isa CUDA.StridedCuMatrix && Bm isa CUDA.StridedCuMatrix
+        shared = Base.mightalias(C, Am) || Base.mightalias(C, Bm)
+        # Operands that really overlap the output are left to mul!, which refuses them.
+        apart = !(Base.mightalias(C, Am) && _may_overlap(C, Am)) && !(Base.mightalias(C, Bm) && _may_overlap(C, Bm))
+        T == Float16 && apart && return NextLA.gemmEx!(tA, tB, 1f0 * alpha, Am, Bm, 1f0 * beta, C; compute_type=Float32)
+        T == Float64 && apart && return _cublas_gemm!(tA, tB, Float64(alpha), Am, Bm, Float64(beta), C)
+        shared && apart && return _cublas_gemm!(tA, tB, T(alpha), Am, Bm, T(beta), C)
+    end
+    return invoke(NextLA.gemm!, Tuple{AbstractMatrix,AbstractMatrix,AbstractMatrix,Number,Number}, C, A, B, alpha, beta)
+end
+
+# Whether two column-major device matrices may share an element (true when unsure). Column jx of X
+# covers offsets [jx*ld, jx*ld + mx) from X's first element and column jy of Y covers
+# [d + jy*ld, d + jy*ld + my), d being Y's offset from X; a one-column matrix takes the other's ld.
+function _may_overlap(X, Y)
+    s = sizeof(eltype(X))
+    s == sizeof(eltype(Y)) || return true
+    (stride(X, 1) == 1 && stride(Y, 1) == 1) || return true
+    mx, nx = size(X)
+    my, ny = size(Y)
+    (mx == 0 || nx == 0 || my == 0 || ny == 0) && return false
+    dbytes = Int(UInt(pointer(Y))) - Int(UInt(pointer(X)))
+    dbytes % s == 0 || return true
+    d = dbytes ÷ s
+    nx == 1 && ny == 1 && return d < mx && -d < my
+    ld = nx == 1 ? stride(Y, 2) : stride(X, 2)
+    (ny == 1 || stride(Y, 2) == ld) || return true
+    ld >= max(mx, my) || return true
+    for t in fld(-my - d, ld):cld(mx - d, ld)        # t = jy - jx
+        -(nx - 1) <= t <= ny - 1 || continue
+        -my < d + t * ld < mx && return true
+    end
+    return false
 end
