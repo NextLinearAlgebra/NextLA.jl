@@ -17,5 +17,6 @@ end
 
 function NextLA.potrf_batched!(uplo::Char,
                                A::oneAPI.oneStridedArray{T,3}) where {T}
+    uplo = uppercase(uplo)   # flags in either case, as BLAS and LAPACK take them
     return _potrf_batched_oneapi!(uplo, A)
 end

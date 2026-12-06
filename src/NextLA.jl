@@ -9,12 +9,12 @@ import LinearAlgebra: BLAS, LAPACK
 import LinearAlgebra.BLAS: @blasfunc
 using Random: Random
 using KernelAbstractions
-# @unroll: chol_kernel_register! unrolls over its register strip. TLRmodule
-# imports it separately, being its own module.
+# @unroll: chol_kernel_register! unrolls over its register strip.
 using KernelAbstractions.Extras: @unroll
 
-# Core.BFloat16 exists from Julia 1.11; before that, no type (Union{}).
-const _BFloat16 = isdefined(Core, :BFloat16) ? Core.BFloat16 : Union{}
+# BFloat16s.jl's BFloat16: Core.BFloat16 with its conversions and arithmetic from Julia
+# 1.11, and a software BFloat16 before that, so one working type on every version.
+using BFloat16s: BFloat16
 
 """
 	lamch(::Type{T}, cmach) where{T<: Number}
@@ -32,6 +32,17 @@ Determines single / double precision machine parameters
 		- eps = relative machine precision
 		- sfmin = safe min, such that 1/sfmin does not overflow
 		- base = base of the machine
+
+# Examples
+```jldoctest
+using NextLA
+
+NextLA.lamch(Float64, 'E') == eps(Float64) / 2 && NextLA.lamch(Float32, 'S') == floatmin(Float32)
+
+# output
+
+true
+```
 """
 function lamch(::Type{T}, cmach) where {T <: Number}
 	ep = eps(T)
@@ -58,42 +69,23 @@ function lamch(::Type{T}, cmach) where {T <: Number}
 	end
 end
 
-# Backend capability traits. First, because both the GEMM machinery and TLR
-# read them, and the vendor extensions add methods to them.
-include("backend_traits.jl")
-include("recursion.jl")
-include("NextLAMatrix.jl")
-include("lu.jl")
-include("lu/factor.jl")
-include("trsm/trmm.jl")
-include("trsm/trsm.jl")
-include("trsm/rectrxm.jl")
-include("gemm/matmul.jl")
-include("gemm/gemm.jl")
-include("syrk/syrk.jl")
-include("cholesky/potrf_batched.jl")
-include("cholesky/cholesky.jl")
-include("trsm/batched.jl")
-include("lauu2.jl")
-include("lauum.jl")
+@inline SUBGROUP_SIZE(::Type{<:KernelAbstractions.CPU}) = Val(1)
+@inline unwrap(::Val{x}) where {x} = x
+@inline supports_pointer_batched(backend) = supports_pointer_batched(typeof(backend))
+@inline supports_pointer_batched(::Type) = false
 
-include("geqrt.jl")
-include("geqr2.jl")
-include("larf.jl")
-include("larfg.jl")
-include("larft.jl")
-include("larfb.jl")
-include("unmqr.jl")
-include("gerc.jl")
-include("rotations/lartg.jl")
-include("tsqrt.jl")
-include("tsmqr.jl")
-include("parfb.jl")
-include("pamm.jl")
-include("axpy.jl")
-include("pemv.jl")
-include("ttmqr.jl")
-include("ttqrt.jl")
-include("mxp/mxp.jl")
+@inline _rec_split(n::Integer) = ispow2(n) ? n ÷ 2 : prevpow(2, n)
+
+include("dense/core/NextLAMatrix.jl")
+include("dense/blas/gemm/gemm.jl")
+include("dense/blas/trsm/trsm.jl")
+include("dense/blas/syrk/syrk.jl")
+include("dense/blas/axpy.jl")
+include("dense/blas/gerc.jl")
+include("dense/lapack/lu/lu.jl")
+include("dense/lapack/cholesky/cholesky.jl")
+include("dense/lapack/qr/qr.jl")
+include("dense/lapack/rotations/rotations.jl")
+include("mxp/core/mxp.jl")
 
 end
