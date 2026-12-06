@@ -35,10 +35,12 @@ Determines single / double precision machine parameters
 
 # Examples
 ```jldoctest
-julia> NextLA.lamch(Float64, 'E') == eps(Float64) / 2
-true
+using NextLA
 
-julia> NextLA.lamch(Float32, 'S') == floatmin(Float32)
+NextLA.lamch(Float64, 'E') == eps(Float64) / 2 && NextLA.lamch(Float32, 'S') == floatmin(Float32)
+
+# output
+
 true
 ```
 """

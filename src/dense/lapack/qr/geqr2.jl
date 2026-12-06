@@ -136,15 +136,18 @@ Allocates the workspace and calls `geqr2!(m, n, A, tau, work)`.
 
 # Examples
 ```jldoctest
-julia> using LinearAlgebra
+using NextLA, LinearAlgebra
 
-julia> A = rand(1024, 256); F = copy(A); tau = zeros(256);
+A = rand(1024, 256)
+F = copy(A)
+tau = zeros(256)
 
-julia> NextLA.geqr2!(F, tau);
+NextLA.geqr2!(F, tau)
+G = LinearAlgebra.QR(F, tau)  # same storage as LAPACK geqr2
+G.Q * G.R ≈ A
 
-julia> G = LinearAlgebra.QR(F, tau);   # same storage as LAPACK geqr2
+# output
 
-julia> G.Q * G.R ≈ A
 true
 ```
 """

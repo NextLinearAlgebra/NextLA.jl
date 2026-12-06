@@ -50,13 +50,16 @@ This is the recursive form of the algorithm.
 
 # Examples
 ```jldoctest
-julia> using LinearAlgebra
+using NextLA, LinearAlgebra
 
-julia> A = rand(1024, 1024); b = rand(1024);
+A = rand(1024, 1024)
+b = rand(1024)
 
-julia> F = lu!(NextLAMatrix{Float64}(copy(A)));
+F = lu!(NextLAMatrix{Float64}(copy(A)))
+A * (F \\ b) ≈ b
 
-julia> A * (F \\ b) ≈ b
+# output
+
 true
 ```
 """
@@ -200,15 +203,18 @@ This is the recursive form of the algorithm. `T` must be a BLAS float: `Float32`
 
 # Examples
 ```jldoctest
-julia> using LinearAlgebra
+using NextLA, LinearAlgebra
 
-julia> A = rand(1024, 1024); B = copy(A); ipiv = zeros(Int, 1024);
+A = rand(1024, 1024)
+B = copy(A)
+ipiv = zeros(Int, 1024)
 
-julia> _, _, info = getrf2!(B, ipiv, 0);
+_, _, info = getrf2!(B, ipiv, 0)
+F = LinearAlgebra.LU(B, ipiv, info)  # wrap the LAPACK-style output
+info == 0 && F.L * F.U ≈ A[F.p, :]
 
-julia> F = LinearAlgebra.LU(B, ipiv, info);   # wrap the LAPACK-style output
+# output
 
-julia> info == 0 && F.L * F.U ≈ A[F.p, :]
 true
 ```
 """
@@ -353,15 +359,17 @@ A pivot smaller than `smin` throws `SingularException`, unless `check = false` o
 
 # Examples
 ```jldoctest
-julia> using LinearAlgebra
+using NextLA, LinearAlgebra
 
-julia> A = rand(1024, 1024);
+A = rand(1024, 1024)
 
-julia> F = getc2!(NextLAMatrix{Float64}(copy(A)), CompletePivoting());
+F = getc2!(NextLAMatrix{Float64}(copy(A)), CompletePivoting())
+p = LinearAlgebra.LU(F.factors, F.ipiv, 0).p
+q = LinearAlgebra.LU(F.factors, F.jpiv, 0).p
+UnitLowerTriangular(F.factors) * UpperTriangular(F.factors) ≈ A[p, q]
 
-julia> p = LinearAlgebra.LU(F.factors, F.ipiv, 0).p; q = LinearAlgebra.LU(F.factors, F.jpiv, 0).p;
+# output
 
-julia> UnitLowerTriangular(F.factors) * UpperTriangular(F.factors) ≈ A[p, q]
 true
 ```
 """
@@ -490,11 +498,18 @@ where alpha is a scalar, x is an m element vector, y is an n element vector, and
 
 # Examples
 ```jldoctest
-julia> A = rand(1024, 1024); x = rand(1024); y = rand(1024);
+using NextLA
 
-julia> B = copy(A); geru!(2.0, x, y, B);
+A = rand(1024, 1024)
+x = rand(1024)
+y = rand(1024)
+B = copy(A)
 
-julia> B ≈ A + 2.0 * x * transpose(y)
+geru!(2.0, x, y, B)
+B ≈ A + 2.0 * x * transpose(y)
+
+# output
+
 true
 ```
 """

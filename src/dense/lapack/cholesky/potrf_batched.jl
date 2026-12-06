@@ -18,17 +18,17 @@ throws.
 
 # Examples
 ```jldoctest
-julia> using LinearAlgebra
+using NextLA, LinearAlgebra
 
-julia> n = 1024;
+n = 1024
+S = stack(M * M' + n * I for M in (rand(n, n) for _ in 1:4))
 
-julia> S = stack(M * M' + n * I for M in (rand(n, n) for _ in 1:4));
+F, status = potrf_batched!('L', copy(S))
+L = LowerTriangular(F[:, :, 4])
+all(iszero, status) && L * L' ≈ S[:, :, 4]
 
-julia> F, status = potrf_batched!('L', copy(S));
+# output
 
-julia> L = LowerTriangular(F[:, :, 4]);
-
-julia> all(iszero, status) && L * L' ≈ S[:, :, 4]
 true
 ```
 """

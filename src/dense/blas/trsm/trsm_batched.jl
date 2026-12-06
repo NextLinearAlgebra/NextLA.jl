@@ -15,17 +15,17 @@ native batched kernels, and Metal currently throws an error.
 
 # Examples
 ```jldoctest
-julia> using LinearAlgebra
+using NextLA, LinearAlgebra
 
-julia> n = 1024;
+n = 1024
+A = rand(n, n, 4) .+ n * Matrix(I, n, n)
+B = rand(n, 64, 4)
 
-julia> A = rand(n, n, 4) .+ n * Matrix(I, n, n);
+X = trsm_batched!('L', 'L', 'N', 'N', A, copy(B))
+all(LowerTriangular(A[:, :, k]) * X[:, :, k] ≈ B[:, :, k] for k in 1:4)
 
-julia> B = rand(n, 64, 4);
+# output
 
-julia> X = trsm_batched!('L', 'L', 'N', 'N', A, copy(B));
-
-julia> all(LowerTriangular(A[:, :, k]) * X[:, :, k] ≈ B[:, :, k] for k in 1:4)
 true
 ```
 """

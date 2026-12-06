@@ -27,17 +27,17 @@ is not, as `LinearAlgebra.cholesky!` does; `A` is then partly factored. The recu
 
 # Examples
 ```jldoctest
-julia> using LinearAlgebra
+using NextLA, LinearAlgebra
 
-julia> n = 1024;
+n = 1024
+M = rand(n, n)
+S = M * M' + n * I
 
-julia> M = rand(n, n);
+L = LowerTriangular(potrf_recursive!(copy(S), 256))
+L * L' ≈ S
 
-julia> S = M * M' + n * I;
+# output
 
-julia> L = LowerTriangular(potrf_recursive!(copy(S), 256));
-
-julia> L * L' ≈ S
 true
 ```
 """

@@ -67,21 +67,23 @@ function home_page(text)
     end
     return rstrip(readme_doctests(text)) * "\n"
 end
-# README examples end in a line marked "# output: true". On the Home page those blocks become
-# doctests, so every full docs build runs them. GPU examples (using CUDA) stay plain code: the
-# build machines have no GPU.
+# README examples end in an output section ("# output", a blank line, "true"), as doctests do. On
+# the Home page those blocks become doctests, so every full docs build runs them. GPU examples (using
+# CUDA) stay plain code: the build machines have no GPU.
 function readme_doctests(text)
-    return replace(text, r"```julia\n(?:(?!```)[\s\S])*?# output: true\n```" => function (block)
+    return replace(text, r"```julia\n(?:(?!```)[\s\S])*?\n# output\n\ntrue\n```" => function (block)
         occursin("using CUDA", block) && return block
-        lines = split(chopsuffix(chopprefix(block, "```julia\n"), "\n```"), "\n")
-        lines[end] = rstrip(replace(lines[end], r"\s*# output: true$" => ""))
-        return "```jldoctest\n" * join(lines, "\n") * "\n\n# output\n\ntrue\n```"
+        return "```jldoctest" * chopprefix(block, "```julia")
     end)
 end
 for (from, to) in ROOT_PAGES
     text = read(joinpath(@__DIR__, "..", from), String)
     to == "index.md" && (text = home_page(text))
-    text = prefixed_headings(text, to == "index.md" ? "home" : splitext(basename(to))[1])
+    prefix = to == "index.md" ? "home" : splitext(basename(to))[1]
+    text = prefixed_headings(text, prefix)
+    # A link to a heading on the same page (GitHub's lowercase anchor, `#results`) goes to
+    # the prefixed anchor.
+    text = replace(text, r"\]\(#([a-z0-9-]+)\)" => SubstitutionString("](@ref $prefix-\\1)"))
     text = replace(text, r"^> \[!NOTE\]\n(?:>.*(?:\n|$))+"m => github_note)
     up = "../"^count(==('/'), to)   # from the page's folder back to docs/src
     text = replace(text,
@@ -96,6 +98,7 @@ for (from, to) in ROOT_PAGES
         "](benchmark/README.md)" => "](" * up * "dev/benchmarks.md)",
         "](" * GITHUB_BLOB * "benchmark/README.md)" => "](" * up * "dev/benchmarks.md)",
         "](../docs/src/" => "](" * up,          # links from benchmark/README.md to the docs pages
+        "](../CITATION.md)" => "](" * up * "citing.md)",
         "](CITATION.cff)" => "](" * GITHUB_BLOB * "CITATION.cff)",
         "](LICENSE)" => "](" * GITHUB_BLOB * "LICENSE)",
     )
@@ -104,19 +107,6 @@ for (from, to) in ROOT_PAGES
     meta = (to == "index.md" ? "CurrentModule = NextLA\n" : "") * "EditURL = \"$edit\"\n"
     write(dest, "```@meta\n" * meta * "```\n\n" * text)
 end
-
-# Local testing only: NEXTLA_ASSISTANT_URL adds the "Ask NextLA" chat panel
-# (assets/assistant.js), which talks to a separate assistant server at that address. Without
-# it (CI, normal builds) the panel is not loaded and assistant-config.js is removed.
-const ASSISTANT_URL = get(ENV, "NEXTLA_ASSISTANT_URL", "")
-const ASSISTANT_CONFIG = joinpath(@__DIR__, "src", "assets", "assistant-config.js")
-if isempty(ASSISTANT_URL)
-    rm(ASSISTANT_CONFIG; force=true)
-else
-    write(ASSISTANT_CONFIG, "window.NEXTLA_ASSISTANT_URL = $(repr(ASSISTANT_URL));\n")
-end
-const ASSISTANT_ASSETS = isempty(ASSISTANT_URL) ? String[] :
-    ["assets/assistant.css", "assets/assistant-config.js", "assets/assistant.js"]
 
 # Local switches (CI sets neither): NEXTLA_DOCS_BUILDDIR builds into another folder, so a
 # served docs/build stays complete until the new build is copied over it; NEXTLA_DOCS_DOCTEST=false
@@ -133,8 +123,9 @@ makedocs(;
         canonical="https://nextlinearalgebra.github.io/NextLA.jl",
         repolink="https://github.com/NextLinearAlgebra/NextLA.jl",
         edit_link="main",
-        # sidebar.{css,js}: a top-bar button that hides and shows the sidebar on wide screens.
-        assets=vcat(["assets/bibtex.css", "assets/sidebar.css", "assets/sidebar.js"], ASSISTANT_ASSETS),
+        # sidebar.{css,js}: a top-bar button that hides and shows the sidebar on wide screens;
+        # tables.css: names in a table's first column stay on one line.
+        assets=["assets/bibtex.css", "assets/bibtex.js", "assets/sidebar.css", "assets/sidebar.js", "assets/tables.css"],
         size_threshold=300 * 1024,
         size_threshold_warn=200 * 1024,
     ),
@@ -181,6 +172,18 @@ makedocs(;
         "Citing NextLA" => "citing.md",
     ],
 )
+
+# Documenter's Markdown has no line break inside a table cell, so a page writes `<br>` there (GitHub shows it
+# as one) and it becomes a real break here, in table cells only.
+let dir = joinpath(@__DIR__, get(ENV, "NEXTLA_DOCS_BUILDDIR", "build"))
+    for (root, _, files) in walkdir(dir), f in files
+        endswith(f, ".html") || continue
+        path = joinpath(root, f)
+        html = read(path, String)
+        occursin("&lt;br&gt;", html) || continue
+        write(path, replace(html, r"<td[^>]*>(?:(?!</td>).)*?</td>"s => td -> replace(td, "&lt;br&gt;" => "<br>")))
+    end
+end
 
 deploydocs(;
     repo="github.com/NextLinearAlgebra/NextLA.jl",

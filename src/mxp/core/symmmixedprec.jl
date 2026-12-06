@@ -41,16 +41,17 @@ a `Float32` scale factor and stored with it. A block whose largest magnitude exc
 
 # Examples
 ```jldoctest
-julia> using NextLA.MixedPrecision, LinearAlgebra
+using NextLA, NextLA.MixedPrecision, LinearAlgebra
 
-julia> A = rand(1024, 1024); S = A + A';
+A = rand(1024, 1024)
+S = A + A'
 
-julia> M = SymmMixedPrec(S, 'L'; precisions = DataType[Float32, Float64]);
+M = SymmMixedPrec(S, 'L'; precisions = DataType[Float32, Float64])
+eltype(M.OffDiag) == Float32 && eltype(M.A11.Base) == Float64 &&
+    isapprox(reconstruct_matrix(M), S; rtol = 1e-5)
 
-julia> eltype(M.OffDiag) == Float32 && eltype(M.A11.Base) == Float64
-true
+# output
 
-julia> isapprox(reconstruct_matrix(M), S; rtol = 1e-5)
 true
 ```
 """

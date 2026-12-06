@@ -106,11 +106,17 @@ where `op(A)` and `op(B)` are determined by `transA` and `transB`.
 
 # Examples
 ```jldoctest
-julia> A = rand(1024, 1024, 4); B = rand(1024, 1024, 4); C = zeros(1024, 1024, 4);
+using NextLA
 
-julia> gemm_batched!('N', 'N', 1.0, A, B, 0.0, C);
+A = rand(1024, 1024, 4)
+B = rand(1024, 1024, 4)
+C = zeros(1024, 1024, 4)
 
-julia> all(C[:, :, i] ≈ A[:, :, i] * B[:, :, i] for i in 1:4)
+gemm_batched!('N', 'N', 1.0, A, B, 0.0, C)
+all(C[:, :, i] ≈ A[:, :, i] * B[:, :, i] for i in 1:4)
+
+# output
+
 true
 ```
 """
@@ -241,13 +247,17 @@ exported surface.
 
 # Examples
 ```jldoctest
-julia> A = [rand(1024, 1024) for _ in 1:4]; B = [rand(1024, 1024) for _ in 1:4];
+using NextLA
 
-julia> C = [zeros(1024, 1024) for _ in 1:4];
+A = [rand(1024, 1024) for _ in 1:4]
+B = [rand(1024, 1024) for _ in 1:4]
+C = [zeros(1024, 1024) for _ in 1:4]
 
-julia> NextLA.gemmEx_batched!('N', 'T', 1.0, A, B, 0.0, C);   # same type: allowed on the CPU
+NextLA.gemmEx_batched!('N', 'T', 1.0, A, B, 0.0, C)  # same type: allowed on the CPU
+all(C[i] ≈ A[i] * transpose(B[i]) for i in 1:4)
 
-julia> all(C[i] ≈ A[i] * transpose(B[i]) for i in 1:4)
+# output
+
 true
 ```
 """

@@ -130,15 +130,18 @@ Helper for triangular-triangular QR factorization.
 
 # Examples
 ```jldoctest
-julia> using LinearAlgebra
+using NextLA, LinearAlgebra
 
-julia> A1 = triu(rand(256, 256)); A2 = triu(rand(256, 256)); M = [A1; A2];
+A1 = triu(rand(256, 256))
+A2 = triu(rand(256, 256))
+M = [A1; A2]
+T = zeros(32, 256)  # inner block size 32
 
-julia> T = zeros(32, 256);   # inner block size 32
+NextLA.ttqrt!(A1, A2, T)  # R in A1, reflectors in A2
+UpperTriangular(A1) ≈ qr(M).R
 
-julia> NextLA.ttqrt!(A1, A2, T);   # R in A1, reflectors in A2
+# output
 
-julia> UpperTriangular(A1) ≈ qr(M).R
 true
 ```
 """

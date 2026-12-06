@@ -257,17 +257,21 @@ H = I - V*T*V^H can be applied in O(n²k) operations rather than O(nk²).
 
 # Examples
 ```jldoctest
-julia> using LinearAlgebra
+using NextLA, LinearAlgebra
 
-julia> A = rand(1024, 128); F = copy(A); tau = zeros(128);
+A = rand(1024, 128)
+F = copy(A)
+tau = zeros(128)
 
-julia> NextLA.geqr2!(F, tau);   # 128 reflectors below the diagonal of F
+NextLA.geqr2!(F, tau)  # 128 reflectors below the diagonal of F
+T = zeros(128, 128)
 
-julia> T = zeros(128, 128); NextLA.larft!('F', 'C', F, tau, T);
+NextLA.larft!('F', 'C', F, tau, T)
+V = tril(F, -1) + Matrix(I, 1024, 128)
+(I - V * UpperTriangular(T) * V') * [triu(F[1:128, :]); zeros(896, 128)] ≈ A
 
-julia> V = tril(F, -1) + Matrix(I, 1024, 128);
+# output
 
-julia> (I - V * UpperTriangular(T) * V') * [triu(F[1:128, :]); zeros(896, 128)] ≈ A
 true
 ```
 """

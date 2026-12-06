@@ -36,13 +36,16 @@ also for complex `A`.
 
 # Examples
 ```jldoctest
-julia> using LinearAlgebra
+using NextLA, LinearAlgebra
 
-julia> A = rand(1024, 512); C = zeros(1024, 1024);
+A = rand(1024, 512)
+C = zeros(1024, 1024)
 
-julia> syrk!('L', 'N', 1.0, A, 0.0, C);   # lower triangle of A * Aᵀ
+syrk!('L', 'N', 1.0, A, 0.0, C)  # lower triangle of A * Aᵀ
+LowerTriangular(C) ≈ LowerTriangular(A * A')
 
-julia> LowerTriangular(C) ≈ LowerTriangular(A * A')
+# output
+
 true
 ```
 """

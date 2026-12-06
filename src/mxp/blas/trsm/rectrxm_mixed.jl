@@ -218,15 +218,17 @@ size does not match `A` a `DimensionMismatch`.
 
 # Examples
 ```jldoctest
-julia> using NextLA.MixedPrecision, LinearAlgebra
+using NextLA, NextLA.MixedPrecision, LinearAlgebra
 
-julia> T = tril(rand(1024, 1024)) + 1024I; B = rand(1024, 512);
+T = tril(rand(1024, 1024)) + 1024I
+B = rand(1024, 512)
+M = TriMixedPrec(T, 'L'; precisions = DataType[Float32, Float64])
 
-julia> M = TriMixedPrec(T, 'L'; precisions = DataType[Float32, Float64]);
+X = unified_rectrxm!('L', 'L', 'N', 'N', 1.0, 'S', M, copy(B))  # solve T * X = B
+isapprox(X, LowerTriangular(T) \\ B; rtol = 1e-5)
 
-julia> X = unified_rectrxm!('L', 'L', 'N', 'N', 1.0, 'S', M, copy(B));   # solve T * X = B
+# output
 
-julia> isapprox(X, LowerTriangular(T) \\ B; rtol = 1e-5)
 true
 ```
 """

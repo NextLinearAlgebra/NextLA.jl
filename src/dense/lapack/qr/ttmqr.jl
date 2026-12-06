@@ -113,17 +113,23 @@ Helper function for triangular-trapezoidal matrix transformation.
 
 # Examples
 ```jldoctest
-julia> using LinearAlgebra
+using NextLA, LinearAlgebra
 
-julia> A1 = triu(rand(256, 256)); A2 = triu(rand(256, 256)); M = [A1; A2];
+A1 = triu(rand(256, 256))
+A2 = triu(rand(256, 256))
+M = [A1; A2]
+T = zeros(32, 256)
 
-julia> T = zeros(32, 256); NextLA.ttqrt!(A1, A2, T);
+NextLA.ttqrt!(A1, A2, T)
+C1 = rand(256, 1024)
+C2 = rand(256, 1024)
+C = [C1; C2]
 
-julia> C1 = rand(256, 1024); C2 = rand(256, 1024); C = [C1; C2];
+NextLA.ttmqr!('L', 'C', C1, C2, A2, T)  # [C1; C2] := Qᴴ * [C1; C2]
+[C1; C2] ≈ qr(M).Q' * C
 
-julia> NextLA.ttmqr!('L', 'C', C1, C2, A2, T);   # [C1; C2] := Qᴴ * [C1; C2]
+# output
 
-julia> [C1; C2] ≈ qr(M).Q' * C
 true
 ```
 """

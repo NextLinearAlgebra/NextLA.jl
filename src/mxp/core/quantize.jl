@@ -9,13 +9,15 @@ an empty `Q` and `s = 1`. A non-finite `A`, or one whose values need a scale pas
 
 # Examples
 ```jldoctest
-julia> using NextLA.MixedPrecision, LinearAlgebra
+using NextLA, NextLA.MixedPrecision, LinearAlgebra
 
-julia> A = 1.0e6 .* randn(1024, 1024);   # past floatmax(Float16) = 65504
+A = 1.0e6 .* randn(1024, 1024)  # past floatmax(Float16) = 65504
 
-julia> Q, s = quantize(A, Float16);
+Q, s = quantize(A, Float16)
+eltype(Q) == Float16 && s > 1 && isapprox(s .* Q, A; rtol = 1e-3)
 
-julia> eltype(Q) == Float16 && s > 1 && isapprox(s .* Q, A; rtol = 1e-3)
+# output
+
 true
 ```
 """
@@ -31,15 +33,16 @@ Inverse of `quantize`: returns `Q * s` in `T`, of the same array type as `Q`.
 
 # Examples
 ```jldoctest
-julia> using NextLA.MixedPrecision, LinearAlgebra
+using NextLA, NextLA.MixedPrecision, LinearAlgebra
 
-julia> A = randn(1024, 1024);
+A = randn(1024, 1024)
+Q, s = quantize(A, Float32)
 
-julia> Q, s = quantize(A, Float32);
+B = dequantize(Q, s, Float64)
+B isa Matrix{Float64} && isapprox(B, A; rtol = 1e-6)
 
-julia> B = dequantize(Q, s, Float64);
+# output
 
-julia> B isa Matrix{Float64} && isapprox(B, A; rtol = 1e-6)
 true
 ```
 """

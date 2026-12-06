@@ -18,7 +18,8 @@ specialized code for each combination.
 - **Unified API.** Implements LAPACK/BLAS subroutines in Julia, avoiding type- and hardware-specific implementations.
   Supports `Float64`, `Float32`, `Float16`, `Float8` (in mixed precision), complex numbers and other numerical types.
 - **Multi-architecture support.** Efficiently runs on CPUs and GPUs, leveraging Julia's LLVM-based compilation: the
-  same call runs on a `Matrix`, `CuArray`, `ROCArray`, `oneArray` or `MtlArray`.
+  same call runs on a `Matrix`, `CuArray`, `ROCArray`, `oneArray` or `MtlArray`. See
+  [Backends and GPUs](docs/src/manual/backends.md) for what runs on each.
 - **High performance.** Benchmarks show that Julia-based implementations achieve performance on par with or exceeding
   LAPACK/CUSOLVER. See [Benchmarks](docs/src/manual/benchmarks.md).
 - **Mixed precision.** Recursive factorizations on matrices that store each block in its own
@@ -68,7 +69,11 @@ X = copy(B)
 trsm!('L', 'L', 'N', 'N', 1.0, F, X)   # solve L * Y = B
 trsm!('L', 'L', 'T', 'N', 1.0, F, X)   # solve L' * X = Y
 
-S * X ≈ B                              # output: true
+S * X ≈ B
+
+# output
+
+true
 ```
 
 ### On a GPU
@@ -89,7 +94,11 @@ potrf_recursive!(F)                    # same call as on the CPU
 X = copy(B)
 trsm!('L', 'L', 'N', 'N', 1f0, F, X)   # solve L Y = B
 trsm!('L', 'L', 'T', 'N', 1f0, F, X)   # solve Lᵀ X = Y
-S * X ≈ B                              # output: true
+S * X ≈ B
+
+# output
+
+true
 ```
 
 ### Mixed precision
@@ -97,7 +106,7 @@ S * X ≈ B                              # output: true
 ```julia
 using NextLA                  # for potrf_recursive!
 using NextLA.MixedPrecision   # for the mixed-precision matrices
-using LinearAlgebra           # for I, norm
+using LinearAlgebra           # for I
 
 A = rand(2048, 2048)
 S = A * A' + 2048I
@@ -107,7 +116,11 @@ M = SymmMixedPrec(S, 'L'; precisions = DataType[Float32, Float64])
 potrf_recursive!(M)                    # Cholesky on the mixed-precision matrix
 
 L = reconstruct_matrix(TriMixedPrec(M))   # the factor as a dense matrix
-norm(L * L' - S) / norm(S) < 1e-6      # output: true
+≈(L * L', S; rtol = 1e-6)
+
+# output
+
+true
 ```
 
 See the [documentation](https://nextlinearalgebra.github.io/NextLA.jl/dev/) for the full guide and API reference.
@@ -132,6 +145,8 @@ julia --project -e 'using Pkg; Pkg.test()'
 
 This runs every test on the CPU. How to test on a GPU, run only some tests, and the other options:
 [test/README.md](test/README.md).
+
+To rerun the Benchmarks page: [benchmark/README.md](benchmark/README.md).
 
 ## Getting help
 

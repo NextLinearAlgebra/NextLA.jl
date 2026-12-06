@@ -5,58 +5,71 @@ Contributions are welcome through pull requests on
 
 ## Modules
 
-| Module                  | Folder      | Depends on            | Loaded with                     |
-|:------------------------|:------------|:----------------------|:--------------------------------|
-| `NextLA`                | `src/dense` | nothing in the others | `using NextLA`                  |
-| `NextLA.MixedPrecision` | `src/mxp`   | `NextLA`              | `using NextLA.MixedPrecision`   |
+- **`NextLA`**: folder `src/dense`, depends on nothing in the others, loaded with `using NextLA`.
+- **`NextLA.MixedPrecision`**: folder `src/mxp`, depends on `NextLA`, loaded with
+  `using NextLA.MixedPrecision`.
 
 `MixedPrecision` is a submodule: it lives inside `NextLA`, can use anything from it through
 `..NextLA`, and is not re-exported by it. The dependency runs one way only. Code in `src/dense`
-never refers to the submodule, so `NextLA` builds and works with its `include` line removed.
+never refers to the submodule.
 
 ## Repository layout
 
 ```
-src/
-├── NextLA.jl                module entry point, includes every feature
-├── dense/                   dense matrices in one precision
-│   ├── core/                NextLAMatrix.jl (wrapper type routing LinearAlgebra calls to NextLA)
-│   ├── blas/
-│   │   ├── gemm/            GEMM: extended, batched, grouped, recursive
-│   │   ├── trsm/            TRSM/TRMM kernels, unified_rectrxm!, batched TRSM
-│   │   ├── syrk/            SYRK: dispatch, batched, portable kernel, recursive
-│   │   └── axpy.jl, gerc.jl (BLAS level 1 and 2)
-│   └── lapack/
-│       ├── cholesky/        potrf!, recursive, blocked and batched Cholesky
-│       ├── lu/              pivoted LU (lu_pivot.jl), recursive and tiled unpivoted LU
-│       ├── qr/              Householder reflectors, tile QR kernels and their PLASMA
-│       │                    helpers parfb, pamm, pemv (one per file)
-│       └── rotations/       Givens rotations
-└── mxp/                     submodule NextLA.MixedPrecision
-    ├── core/                mxp.jl (module definition), the mixed-precision containers,
-    │                        adaptive precision selection and quantization
-    ├── blas/                gemm/, trsm/, syrk/
-    └── lapack/              cholesky/, lu/
-ext/
-├── NextLACUDAExt.jl     + ext/cuda/      cuBLAS / cuSOLVER methods
-├── NextLAAMDGPUExt.jl   + ext/amdgpu/    rocBLAS / rocSOLVER methods
-├── NextLAoneAPIExt.jl   + ext/oneapi/    oneMKL methods
-└── NextLAMetalExt.jl    + ext/metal/     MPS methods
-test/                    mirrors src/ (dense/, mxp/): the test for src/<path>.jl is
-                         test/<path>.jl; shared helpers in test/setup/
-docs/                    this documentation (Documenter.jl)
+src/                    # the package source
+├── NextLA.jl           # the module entry point; it includes every feature
+├── dense/              # module NextLA: dense matrices in one precision
+│   ├── core/           # NextLAMatrix.jl, a wrapper type whose lu! and BLAS.axpy!
+│   │                   #   run NextLA's routines
+│   ├── blas/           # BLAS-style routines
+│   │   ├── gemm/       # GEMM: extended, batched, grouped, recursive
+│   │   ├── trsm/       # TRSM/TRMM kernels, unified_rectrxm!, batched TRSM
+│   │   ├── syrk/       # SYRK: dispatch, batched, portable kernel, recursive
+│   │   ├── axpy.jl     # axpy!, BLAS level 1
+│   │   └── gerc.jl     # gerc!, BLAS level 2
+│   └── lapack/         # factorizations and LAPACK-style routines
+│       ├── cholesky/   # potrf!, recursive, blocked and batched Cholesky
+│       ├── lu/         # pivoted LU (lu_pivot.jl), recursive and tiled unpivoted LU
+│       ├── qr/         # Householder reflectors, tile QR kernels and their PLASMA
+│       │               #   helpers parfb, pamm and pemv (one per file)
+│       └── rotations/  # Givens rotations
+└── mxp/                # submodule NextLA.MixedPrecision
+    ├── core/           # mxp.jl (the module definition), the mixed-precision
+    │                   #   containers, adaptive precision selection and quantization
+    ├── blas/           # mixed-precision GEMM, TRSM and SYRK (gemm/, trsm/, syrk/)
+    └── lapack/         # mixed-precision Cholesky and LU (cholesky/, lu/)
+
+ext/                    # one extension per GPU package: an entry file and its folder
+├── NextLACUDAExt.jl    # CUDA entry file, includes cuda/
+├── cuda/               # cuBLAS / cuSOLVER methods for CuArray
+├── NextLAAMDGPUExt.jl  # AMDGPU entry file, includes amdgpu/
+├── amdgpu/             # rocBLAS / rocSOLVER methods for ROCArray
+├── NextLAoneAPIExt.jl  # oneAPI entry file, includes oneapi/
+├── oneapi/             # oneMKL methods for oneArray
+├── NextLAMetalExt.jl   # Metal entry file, includes metal/
+└── metal/              # MPS methods for MtlArray
+
+benchmark/              # run.jl reproduces the Benchmarks page against the vendor
+                        #   libraries, in its own environment
+
+test/                   # mirrors src/; shared helpers are in test/setup/
+
+docs/                   # this documentation (Documenter.jl)
+
+.github/                # workflows: CI (the tests on Julia 1.10, the current release
+                        #   and nightly, and the docs build), CompatHelper and TagBot
 ```
 
 Each of `dense/` and `mxp/` has the same three folders: `core/` for the types, data
 structures and module definition the rest builds on, `blas/` for BLAS-style routines and `lapack/`
 for factorizations and LAPACK-style routines. In `dense/`, each routine-group folder has one entry
 file named after the folder (`gemm/gemm.jl`, `trsm/trsm.jl`, `qr/qr.jl`, ...) that includes every
-other file in it and nothing else. `src/NextLA.jl` includes those entry files and a few single files
-(`dense/core/NextLAMatrix.jl`, `dense/blas/axpy.jl`, `dense/blas/gerc.jl`). The submodule is
-included as a whole: `src/NextLA.jl` includes `mxp/core/mxp.jl`, which includes its own files from
-`core/`, `blas/` and `lapack/`. Exports stay in the file that defines the symbol.
+other file in it. The submodule is included as a whole: `src/NextLA.jl` includes `mxp/core/mxp.jl`,
+which includes its own files from `core/`, `blas/` and `lapack/`.
 
 How to run all or some of the tests, on the CPU or a GPU: [`test/README.md`](test/README.md).
+
+How to run the benchmarks, on the CPU or a GPU: [`benchmark/README.md`](benchmark/README.md).
 
 ## Adding a routine to this repository structure
 

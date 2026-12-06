@@ -27,13 +27,18 @@ The update is one broadcast, so it runs on GPU arrays. It returns early when
 
 # Examples
 ```jldoctest
-julia> x = rand(ComplexF64, 1024); y = rand(ComplexF64, 1024);
+using NextLA
 
-julia> A = rand(ComplexF64, 1024, 1024); A0 = copy(A);
+x = rand(ComplexF64, 1024)
+y = rand(ComplexF64, 1024)
+A = rand(ComplexF64, 1024, 1024)
+A0 = copy(A)
 
-julia> NextLA.gerc!(2.0 + 1.0im, x, y, A);   # alpha must have the element type of A
+NextLA.gerc!(2.0 + 1.0im, x, y, A)  # alpha must have the element type of A
+A ≈ A0 + (2.0 + 1.0im) * x * y'
 
-julia> A ≈ A0 + (2.0 + 1.0im) * x * y'
+# output
+
 true
 ```
 """

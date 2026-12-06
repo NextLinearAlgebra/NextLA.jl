@@ -23,13 +23,18 @@ matrix types provide specialized methods.
 
 # Examples
 ```jldoctest
-julia> A = rand(1024, 1024); B = rand(1024, 1024); C = rand(1024, 1024);
+using NextLA
 
-julia> C0 = copy(C);
+A = rand(1024, 1024)
+B = rand(1024, 1024)
+C = rand(1024, 1024)
+C0 = copy(C)
 
-julia> gemm!(C, A, B; alpha=2.0, beta=0.5);   # C = 2AB + C/2
+gemm!(C, A, B; alpha=2.0, beta=0.5)  # C = 2AB + C/2
+C ≈ 2.0 * A * B + 0.5 * C0
 
-julia> C ≈ 2.0 * A * B + 0.5 * C0
+# output
+
 true
 ```
 """
@@ -63,11 +68,17 @@ reaches cuBLAS/rocBLAS (through `mul!`, or `gemmEx!` for Float16) on GPU arrays.
 
 # Examples
 ```jldoctest
-julia> A = rand(1024, 1024); B = rand(1024, 1024); C = zeros(1024, 1024);
+using NextLA
 
-julia> gemm!('T', 'N', 1.0, A, B, 0.0, C);   # C = Aᵀ B
+A = rand(1024, 1024)
+B = rand(1024, 1024)
+C = zeros(1024, 1024)
 
-julia> C ≈ transpose(A) * B
+gemm!('T', 'N', 1.0, A, B, 0.0, C)  # C = Aᵀ B
+C ≈ transpose(A) * B
+
+# output
+
 true
 ```
 """
@@ -143,13 +154,17 @@ The flags are accepted in either case.
 
 # Examples
 ```jldoctest
-julia> A = rand(Float16, 1024, 1024); B = rand(Float16, 1024, 1024);
+using NextLA
 
-julia> C = zeros(Float32, 1024, 1024);   # Float16 operands, Float32 result
+A = rand(Float16, 1024, 1024)
+B = rand(Float16, 1024, 1024)
+C = zeros(Float32, 1024, 1024)  # Float16 operands, Float32 result
 
-julia> gemmEx!('N', 'N', 1.0, A, B, 0.0, C; compute_type=Float32);
+gemmEx!('N', 'N', 1.0, A, B, 0.0, C; compute_type=Float32)
+C ≈ Float32.(A) * Float32.(B)
 
-julia> C ≈ Float32.(A) * Float32.(B)
+# output
+
 true
 ```
 """

@@ -45,17 +45,24 @@ block operations to apply the transformation to both matrix blocks simultaneousl
 
 # Examples
 ```jldoctest
-julia> using LinearAlgebra
+using NextLA, LinearAlgebra
 
-julia> A1 = triu(rand(256, 256)); A2 = rand(1024, 256); M = [A1; A2];
+A1 = triu(rand(256, 256))
+A2 = rand(1024, 256)
+M = [A1; A2]
+T = zeros(256, 256)
 
-julia> T = zeros(256, 256); NextLA.tsqrt!(A1, A2, T);   # one block: T is 256×256
+NextLA.tsqrt!(A1, A2, T)  # one block: T is 256×256
+C1 = rand(256, 1024)
+C2 = rand(1024, 1024)
+C = [C1; C2]
+W = zeros(256, 1024)
 
-julia> C1 = rand(256, 1024); C2 = rand(1024, 1024); C = [C1; C2]; W = zeros(256, 1024);
+NextLA.parfb!('L', 'C', 'F', 'C', 256, 1024, 1024, 1024, 256, 0, C1, C2, A2, T, W)
+[C1; C2] ≈ qr(M).Q' * C
 
-julia> NextLA.parfb!('L', 'C', 'F', 'C', 256, 1024, 1024, 1024, 256, 0, C1, C2, A2, T, W);
+# output
 
-julia> [C1; C2] ≈ qr(M).Q' * C
 true
 ```
 """
@@ -236,17 +243,23 @@ with `l = 0`.
 
 # Examples
 ```jldoctest
-julia> using LinearAlgebra
+using NextLA, LinearAlgebra
 
-julia> A1 = triu(rand(256, 256)); A2 = triu(rand(256, 256)); M = [A1; A2];
+A1 = triu(rand(256, 256))
+A2 = triu(rand(256, 256))
+M = [A1; A2]
+T = zeros(256, 256)
 
-julia> T = zeros(256, 256); NextLA.ttqrt!(A1, A2, T);   # one block; V = A2 is triangular
+NextLA.ttqrt!(A1, A2, T)  # one block; V = A2 is triangular
+C1 = rand(256, 1024)
+C2 = rand(256, 1024)
+C = [C1; C2]
 
-julia> C1 = rand(256, 1024); C2 = rand(256, 1024); C = [C1; C2];
+NextLA.parfb!('L', 'C', 'F', 'C', C1, C2, A2, T)  # [C1; C2] := Qᴴ * [C1; C2]
+[C1; C2] ≈ qr(M).Q' * C
 
-julia> NextLA.parfb!('L', 'C', 'F', 'C', C1, C2, A2, T);   # [C1; C2] := Qᴴ * [C1; C2]
+# output
 
-julia> [C1; C2] ≈ qr(M).Q' * C
 true
 ```
 """

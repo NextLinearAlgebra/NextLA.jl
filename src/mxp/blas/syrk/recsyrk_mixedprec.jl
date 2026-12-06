@@ -19,15 +19,18 @@ diagonal halves run as concurrent tasks (`@async`), and a leaf follows the dense
 
 # Examples
 ```jldoctest
-julia> using NextLA.MixedPrecision, LinearAlgebra
+using NextLA, NextLA.MixedPrecision, LinearAlgebra
 
-julia> A = rand(1024, 512); C = rand(1024, 1024); C = C + C';
+A = rand(1024, 512)
+C = rand(1024, 1024)
+C = C + C'
+M = SymmMixedPrec(C, 'L'; precisions = DataType[Float32, Float64])
 
-julia> M = SymmMixedPrec(C, 'L'; precisions = DataType[Float32, Float64]);
+recsyrk!(1.0, A, 1.0, M)  # M = A * A' + M, lower triangle
+isapprox(reconstruct_matrix(M), A * A' + C; rtol = 1e-5)
 
-julia> recsyrk!(1.0, A, 1.0, M);   # M = A * A' + M, lower triangle
+# output
 
-julia> isapprox(reconstruct_matrix(M), A * A' + C; rtol = 1e-5)
 true
 ```
 """

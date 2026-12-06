@@ -185,15 +185,18 @@ representation (stored in T) enables efficient application of the Q factor.
 
 # Examples
 ```jldoctest
-julia> using LinearAlgebra
+using NextLA, LinearAlgebra
 
-julia> A1 = triu(rand(256, 256)); A2 = rand(1024, 256); M = [A1; A2];
+A1 = triu(rand(256, 256))
+A2 = rand(1024, 256)
+M = [A1; A2]
+T = zeros(32, 256)  # inner block size 32
 
-julia> T = zeros(32, 256);   # inner block size 32
+NextLA.tsqrt!(A1, A2, T)  # R in A1, reflectors in A2
+UpperTriangular(A1) ≈ qr(M).R
 
-julia> NextLA.tsqrt!(A1, A2, T);   # R in A1, reflectors in A2
+# output
 
-julia> UpperTriangular(A1) ≈ qr(M).R
 true
 ```
 """

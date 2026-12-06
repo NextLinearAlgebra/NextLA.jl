@@ -125,7 +125,11 @@ B = CUDA.rand(Float64, n, 256)
 F = potrf_recursive!(copy(S))          # Cholesky on the GPU
 X = trsm!('L', 'L', 'N', 'N', 1.0, F, copy(B))   # solve L Y = B
 trsm!('L', 'L', 'T', 'N', 1.0, F, X)             # solve Lᵀ X = Y
-S * X ≈ B                              # output: true
+S * X ≈ B
+
+# output
+
+true
 ```
 
 #### AMD GPUs (AMDGPU)
@@ -147,7 +151,11 @@ lu_recursive!(M)
 X = copy(B)
 unified_rectrxm!('L', 'L', 'N', 'U', 1.0, 'S', M, X)   # solve L Y = B
 unified_rectrxm!('L', 'U', 'N', 'N', 1.0, 'S', M, X)   # solve U X = Y
-norm(A * X - B) / norm(B) < 1e-5       # output: true
+norm(A * X - B) / norm(B) < 1e-5
+
+# output
+
+true
 ```
 
 #### Intel GPUs (oneAPI)
@@ -165,7 +173,11 @@ X = copy(B)
 trsm!('L', 'L', 'N', 'N', 1f0, L, X)   # solve L X = B
 Y = copy(X)
 trmm!('L', 'L', 'N', 'N', 1f0, L, Y)   # multiply back: Y = L X
-Y ≈ B                                  # output: true
+Y ≈ B
+
+# output
+
+true
 ```
 
 #### Apple GPUs (Metal)
@@ -182,7 +194,11 @@ B = MtlArray(rand(Float32, n, 256))
 X = copy(B)
 unified_rectrxm!('L', 'L', 'N', 1f0, 'M', L, X)   # multiply: X = L B
 unified_rectrxm!('L', 'L', 'N', 1f0, 'S', L, X)   # solve L Z = X: back to B
-X ≈ B                                  # output: true
+X ≈ B
+
+# output
+
+true
 ```
 
 ## Getting help

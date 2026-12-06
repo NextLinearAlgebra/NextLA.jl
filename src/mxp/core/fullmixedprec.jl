@@ -41,13 +41,15 @@ a `Float32` scale factor and stored with it. A block whose largest magnitude exc
 
 # Examples
 ```jldoctest
-julia> using NextLA.MixedPrecision, LinearAlgebra
+using NextLA, NextLA.MixedPrecision, LinearAlgebra
 
-julia> A = rand(1024, 1024);
+A = rand(1024, 1024)
 
-julia> M = FullMixedPrec(A; precisions = DataType[Float32, Float64]);   # off-diagonal blocks in Float32
+M = FullMixedPrec(A; precisions = DataType[Float32, Float64])  # off-diagonal blocks in Float32
+isapprox(reconstruct_matrix(M), A; rtol = 1e-5)
 
-julia> isapprox(reconstruct_matrix(M), A; rtol = 1e-5)
+# output
+
 true
 ```
 """
@@ -96,15 +98,16 @@ Copies the hierarchical mixed-precision matrix back into one dense array with el
 
 # Examples
 ```jldoctest
-julia> using NextLA.MixedPrecision, LinearAlgebra
+using NextLA, NextLA.MixedPrecision, LinearAlgebra
 
-julia> A = rand(1024, 1024);
+A = rand(1024, 1024)
+M = FullMixedPrec(A; precisions = DataType[Float16, Float32, Float64])
 
-julia> M = FullMixedPrec(A; precisions = DataType[Float16, Float32, Float64]);
+B = reconstruct_matrix(M)
+B isa Matrix{Float64} && isapprox(B, A; rtol = 1e-3)
 
-julia> B = reconstruct_matrix(M);
+# output
 
-julia> B isa Matrix{Float64} && isapprox(B, A; rtol = 1e-3)
 true
 ```
 """

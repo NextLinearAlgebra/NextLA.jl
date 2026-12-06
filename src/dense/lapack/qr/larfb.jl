@@ -190,17 +190,21 @@ to minimize computational cost.
 
 # Examples
 ```jldoctest
-julia> using LinearAlgebra
+using NextLA, LinearAlgebra
 
-julia> A = rand(1024, 128); V = copy(A); T = zeros(128, 128);
+A = rand(1024, 128)
+V = copy(A)
+T = zeros(128, 128)
 
-julia> NextLA.geqrt!(V, T);   # one block of 128 reflectors
+NextLA.geqrt!(V, T)  # one block of 128 reflectors
+C = rand(1024, 1024)
+C0 = copy(C)
 
-julia> C = rand(1024, 1024); C0 = copy(C);
+NextLA.larfb!('L', 'C', 'F', 'C', V, T, C)  # C := Qᴴ * C
+C ≈ qr(A).Q' * C0
 
-julia> NextLA.larfb!('L', 'C', 'F', 'C', V, T, C);   # C := Qᴴ * C
+# output
 
-julia> C ≈ qr(A).Q' * C0
 true
 ```
 """

@@ -32,15 +32,17 @@ which it does whenever `U` holds one of them.
 
 # Examples
 ```jldoctest
-julia> using NextLA.MixedPrecision, LinearAlgebra
+using NextLA, NextLA.MixedPrecision, LinearAlgebra
 
-julia> A = rand(1024, 1024); S = A * A' + 1024I;
+A = rand(1024, 1024)
+S = A * A' + 1024I
+p = adaptive_precisions(S, DataType[Float16, Float32, Float64], 256, 1e-6)  # two levels and the leaves
 
-julia> p = adaptive_precisions(S, DataType[Float16, Float32, Float64], 256, 1e-6);   # two levels and the leaves
+M = SymmMixedPrec(S, 'L'; precisions = p)
+length(p) == 3 && p[end] == Float64 && isapprox(reconstruct_matrix(M), S; rtol = 1e-5)
 
-julia> M = SymmMixedPrec(S, 'L'; precisions = p);
+# output
 
-julia> length(p) == 3 && p[end] == Float64 && isapprox(reconstruct_matrix(M), S; rtol = 1e-5)
 true
 ```
 """

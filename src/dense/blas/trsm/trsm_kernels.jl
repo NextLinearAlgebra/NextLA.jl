@@ -241,15 +241,18 @@ Short form of [`trsm!`](@ref): the arguments are forwarded unchanged, with
 
 # Examples
 ```jldoctest
-julia> using LinearAlgebra
+using NextLA, LinearAlgebra
 
-julia> n = 1024;
+n = 1024
+A = complex.(triu(randn(n, n)), triu(randn(n, n))) + n*I
+B = complex.(randn(n, 3), randn(n, 3))
+B0 = copy(B)
 
-julia> A = complex.(triu(randn(n, n)), triu(randn(n, n))) + n*I; B = complex.(randn(n, 3), randn(n, 3)); B0 = copy(B);
+NextLA.trsm('L', 'U', 'N', 'N', A, B)  # B = UpperTriangular(A) \\ B
+UpperTriangular(A) * B ≈ B0
 
-julia> NextLA.trsm('L', 'U', 'N', 'N', A, B);   # B = UpperTriangular(A) \\ B
+# output
 
-julia> UpperTriangular(A) * B ≈ B0
 true
 ```
 """
@@ -276,17 +279,17 @@ CUDA views go to cuBLAS too; AMDGPU views take the portable path. `LinearAlgebra
 
 # Examples
 ```jldoctest
-julia> using LinearAlgebra
+using NextLA, LinearAlgebra
 
-julia> n = 1024;
+n = 1024
+A = rand(n, n) + n * I
+B = rand(n, 256)
 
-julia> A = rand(n, n) + n * I;
+X = trsm!('L', 'L', 'N', 'N', 1.0, A, copy(B))
+LowerTriangular(A) * X ≈ B
 
-julia> B = rand(n, 256);
+# output
 
-julia> X = trsm!('L', 'L', 'N', 'N', 1.0, A, copy(B));
-
-julia> LowerTriangular(A) * X ≈ B
 true
 ```
 """

@@ -445,15 +445,18 @@ Short form of [`trmm!`](@ref): the arguments are forwarded unchanged, with
 
 # Examples
 ```jldoctest
-julia> using LinearAlgebra
+using NextLA, LinearAlgebra
 
-julia> n = 16;
+n = 16
+A = complex.(triu(randn(n, n)), triu(randn(n, n)))
+B = complex.(randn(n, 3), randn(n, 3))
+B0 = copy(B)
 
-julia> A = complex.(triu(randn(n, n)), triu(randn(n, n))); B = complex.(randn(n, 3), randn(n, 3)); B0 = copy(B);
+NextLA.trmm('L', 'U', 'N', 'N', A, B)  # B = UpperTriangular(A) * B
+B ≈ UpperTriangular(A) * B0
 
-julia> NextLA.trmm('L', 'U', 'N', 'N', A, B);   # B = UpperTriangular(A) * B
+# output
 
-julia> B ≈ UpperTriangular(A) * B0
 true
 ```
 
@@ -479,17 +482,17 @@ portable recursive kernels everywhere else.
 
 # Examples
 ```jldoctest
-julia> using LinearAlgebra
+using NextLA, LinearAlgebra
 
-julia> n = 1024;
+n = 1024
+A = rand(n, n)
+B = rand(n, 256)
 
-julia> A = rand(n, n);
+C = trmm!('L', 'L', 'T', 'N', 2.0, A, copy(B))
+C ≈ 2 * transpose(LowerTriangular(A)) * B
 
-julia> B = rand(n, 256);
+# output
 
-julia> C = trmm!('L', 'L', 'T', 'N', 2.0, A, copy(B));
-
-julia> C ≈ 2 * transpose(LowerTriangular(A)) * B
 true
 ```
 """

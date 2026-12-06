@@ -63,9 +63,8 @@ for `L21` with a triangular solve, update `A22 -= L21 L21ᵀ`, then factor `A22`
 - **Where it stops.** When a block is small enough it goes to a direct method, the *leaf*:
   [`potrf!`](@ref) for blocks of at most 4096 rows in `potrf_recursive!`, an unpivoted LU of at
   most 2048 rows in `lu_recursive!`, and a direct kernel of at most 256 rows (solve) or 16 rows
-  (multiply) in `unified_rectrxm!` (on CUDA, cuBLAS at both leaves, with the multiply leaf at 256
-  rows). The leaf size of the two factorizations is their second
-  argument.
+  (multiply) in `unified_rectrxm!` (on CUDA, cuBLAS at both leaves, at the same sizes). The leaf size
+  of the two factorizations is their second argument.
 - **Why.** Almost all the work ends up in large GEMMs, which run near peak speed on CPUs and GPUs,
   and the same code runs on every backend.
 

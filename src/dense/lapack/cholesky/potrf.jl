@@ -38,19 +38,18 @@ Convenience form, equivalent to `potrf!('L', A)`.
 
 # Examples
 ```jldoctest
-julia> using LinearAlgebra
+using NextLA, LinearAlgebra
 
-julia> n = 1024;
+n = 1024
+M = rand(n, n)
+S = M * M' + n * I
 
-julia> M = rand(n, n);
+F, info = potrf!('L', copy(S))
+L = LowerTriangular(F)
+info == 0 && L * L' ≈ S
 
-julia> S = M * M' + n * I;
+# output
 
-julia> F, info = potrf!('L', copy(S));
-
-julia> L = LowerTriangular(F);
-
-julia> info == 0 && L * L' ≈ S
 true
 ```
 """

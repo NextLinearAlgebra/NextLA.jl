@@ -151,15 +151,16 @@ diagonally dominant matrices, or ones that need only in-tile pivoting.
 # Examples
 GPU only (it throws `ArgumentError` on the CPU backend), so this example is not run as a doctest:
 ```julia
-julia> using NextLA, CUDA, LinearAlgebra
+using NextLA, CUDA, LinearAlgebra
 
-julia> A = rand(1024, 1024) + 1024I;   # diagonally dominant
+A = rand(1024, 1024) + 1024I  # diagonally dominant
 
-julia> F, p, info = tile_lu_factor!(CuArray(A), 32);
+F, p, info = tile_lu_factor!(CuArray(A), 32)
+F = Array(F)
+info == 0 && UnitLowerTriangular(F) * UpperTriangular(F) ≈ A[p, :]
 
-julia> F = Array(F);
+# output
 
-julia> info == 0 && UnitLowerTriangular(F) * UpperTriangular(F) ≈ A[p, :]
 true
 ```
 """

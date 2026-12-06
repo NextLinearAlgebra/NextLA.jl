@@ -65,15 +65,18 @@ another backend than `C` throw an `ArgumentError`.
 
 # Examples
 ```jldoctest
-julia> using NextLA.MixedPrecision, LinearAlgebra
+using NextLA, NextLA.MixedPrecision, LinearAlgebra
 
-julia> A = rand(1024, 512); B = rand(512, 1024); C = rand(1024, 1024);
+A = rand(1024, 512)
+B = rand(512, 1024)
+C = rand(1024, 1024)
+M = FullMixedPrec(C; precisions = DataType[Float32, Float64])
 
-julia> M = FullMixedPrec(C; precisions = DataType[Float32, Float64]);
+recgemm!(1.0, A, B, 0.5, M)  # M = A * B + 0.5 * M
+isapprox(reconstruct_matrix(M), A * B + 0.5 * C; rtol = 1e-5)
 
-julia> recgemm!(1.0, A, B, 0.5, M);   # M = A * B + 0.5 * M
+# output
 
-julia> isapprox(reconstruct_matrix(M), A * B + 0.5 * C; rtol = 1e-5)
 true
 ```
 """

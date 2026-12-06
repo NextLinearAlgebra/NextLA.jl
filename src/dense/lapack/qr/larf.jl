@@ -176,15 +176,18 @@ The reflector can be applied from either the left (H*C) or right (C*H) side.
 
 # Examples
 ```jldoctest
-julia> using LinearAlgebra
+using NextLA, LinearAlgebra
 
-julia> C = rand(1024, 1024); v = rand(1024); tau = 2 / (v' * v);
+C = rand(1024, 1024)
+v = rand(1024)
+tau = 2 / (v' * v)
+HC = (I - tau * v * v') * C
 
-julia> HC = (I - tau * v * v') * C;
+NextLA.larf!('L', v, 1, tau, C)  # C := H * C
+C ≈ HC
 
-julia> NextLA.larf!('L', v, 1, tau, C);   # C := H * C
+# output
 
-julia> C ≈ HC
 true
 ```
 """

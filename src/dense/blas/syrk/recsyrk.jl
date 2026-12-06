@@ -154,13 +154,16 @@ threshold.
 
 # Examples
 ```jldoctest
-julia> using LinearAlgebra
+using NextLA, LinearAlgebra
 
-julia> A = rand(1024, 512); C = zeros(1024, 1024);
+A = rand(1024, 512)
+C = zeros(1024, 1024)
 
-julia> recsyrk!(1.0, A, 0.0, C; uplo='U');
+recsyrk!(1.0, A, 0.0, C; uplo='U')
+UpperTriangular(C) ≈ UpperTriangular(A * A')
 
-julia> UpperTriangular(C) ≈ UpperTriangular(A * A')
+# output
+
 true
 ```
 """

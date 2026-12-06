@@ -45,15 +45,20 @@ panel-based factorizations.
 
 # Examples
 ```jldoctest
-julia> using LinearAlgebra
+using NextLA, LinearAlgebra
 
-julia> A = rand(1024, 256); x = rand(1024); y = rand(256); y0 = copy(y); work = zeros(1024);
+A = rand(1024, 256)
+x = rand(1024)
+y = rand(256)
+y0 = copy(y)
+work = zeros(1024)
 
-julia> NextLA.pemv!('C', 'C', 1024, 256, 256, 2.0, A, x, 0.5, y, work);   # last 256 rows: upper triangle only
+NextLA.pemv!('C', 'C', 1024, 256, 256, 2.0, A, x, 0.5, y, work)  # last 256 rows: upper triangle only
+P = [A[1:768, :]; triu(A[769:1024, :])]
+y ≈ 2.0 * P' * x + 0.5 * y0
 
-julia> P = [A[1:768, :]; triu(A[769:1024, :])];
+# output
 
-julia> y ≈ 2.0 * P' * x + 0.5 * y0
 true
 ```
 """
@@ -223,15 +228,19 @@ allocates the workspace and calls the long form.
 
 # Examples
 ```jldoctest
-julia> using LinearAlgebra
+using NextLA, LinearAlgebra
 
-julia> A = rand(1024, 256); x = rand(1024); y = rand(256); y0 = copy(y);
+A = rand(1024, 256)
+x = rand(1024)
+y = rand(256)
+y0 = copy(y)
 
-julia> NextLA.pemv!('C', 'C', 2.0, A, x, 0.5, y);   # l = 256: last 256 rows, upper triangle only
+NextLA.pemv!('C', 'C', 2.0, A, x, 0.5, y)  # l = 256: last 256 rows, upper triangle only
+P = [A[1:768, :]; triu(A[769:1024, :])]
+y ≈ 2.0 * P' * x + 0.5 * y0
 
-julia> P = [A[1:768, :]; triu(A[769:1024, :])];
+# output
 
-julia> y ≈ 2.0 * P' * x + 0.5 * y0
 true
 ```
 """

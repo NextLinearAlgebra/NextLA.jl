@@ -82,17 +82,17 @@ positive, with `A` partly factored (`NaN` from that column on).
 
 # Examples
 ```jldoctest
-julia> using LinearAlgebra
+using NextLA, LinearAlgebra
 
-julia> n = 1024;
+n = 1024
+M = rand(n, n)
+S = M * M' + n * I
 
-julia> M = rand(n, n);
+F = cholesky_lower!(copy(S))
+istril(F) && F * F' ≈ S
 
-julia> S = M * M' + n * I;
+# output
 
-julia> F = cholesky_lower!(copy(S));
-
-julia> istril(F) && F * F' ≈ S
 true
 ```
 """

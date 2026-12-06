@@ -83,15 +83,18 @@ Helper function for blocked QR factorization. Computes A = Q*R where Q is orthog
 
 # Examples
 ```jldoctest
-julia> using LinearAlgebra
+using NextLA, LinearAlgebra
 
-julia> A = rand(1024, 1024); F = copy(A); T = zeros(64, 1024);   # inner block size 64
+A = rand(1024, 1024)
+F = copy(A)
+T = zeros(64, 1024)  # inner block size 64
 
-julia> NextLA.geqrt!(F, T);
+NextLA.geqrt!(F, T)
+G = LinearAlgebra.QRCompactWY(F, T)  # same storage as LAPACK geqrt
+G.Q * G.R ≈ A
 
-julia> G = LinearAlgebra.QRCompactWY(F, T);   # same storage as LAPACK geqrt
+# output
 
-julia> G.Q * G.R ≈ A
 true
 ```
 """

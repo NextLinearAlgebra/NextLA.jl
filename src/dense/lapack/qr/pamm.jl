@@ -48,11 +48,18 @@ specific memory access patterns.
 
 # Examples
 ```jldoctest
-julia> A1 = rand(256, 1024); A2 = rand(1024, 1024); V = rand(1024, 256); W = zeros(256, 1024);
+using NextLA
 
-julia> NextLA.pamm!('W', 'L', 'C', 'F', 1024, 1024, 256, 0, A1, A2, V, W);   # W := A1 + Vᴴ * A2
+A1 = rand(256, 1024)
+A2 = rand(1024, 1024)
+V = rand(1024, 256)
+W = zeros(256, 1024)
 
-julia> W ≈ A1 + V' * A2
+NextLA.pamm!('W', 'L', 'C', 'F', 1024, 1024, 256, 0, A1, A2, V, W)  # W := A1 + Vᴴ * A2
+W ≈ A1 + V' * A2
+
+# output
+
 true
 ```
 """

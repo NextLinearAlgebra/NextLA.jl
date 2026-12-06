@@ -33,13 +33,18 @@ should be performed by higher-level interfaces.
 
 # Examples
 ```jldoctest
-julia> x = rand(1024); y = rand(1024);
+using NextLA
 
-julia> c, s, r = NextLA.lartg(x[1], y[1]);
+x = rand(1024)
+y = rand(1024)
 
-julia> xr = c * x + s * y; yr = -s * x + c * y;   # rotate the pair of rows
+c, s, r = NextLA.lartg(x[1], y[1])
+xr = c * x + s * y
+yr = -s * x + c * y  # rotate the pair of rows
+xr[1] ≈ r && abs(yr[1]) < 1e-12
 
-julia> xr[1] ≈ r && abs(yr[1]) < 1e-12
+# output
+
 true
 ```
 """

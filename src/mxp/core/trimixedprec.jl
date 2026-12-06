@@ -42,13 +42,15 @@ a `Float32` scale factor and stored with it. A block whose largest magnitude exc
 
 # Examples
 ```jldoctest
-julia> using NextLA.MixedPrecision, LinearAlgebra
+using NextLA, NextLA.MixedPrecision, LinearAlgebra
 
-julia> A = rand(1024, 1024);
+A = rand(1024, 1024)
 
-julia> M = TriMixedPrec(A, 'L'; precisions = DataType[Float32, Float64]);   # reads tril(A) only
+M = TriMixedPrec(A, 'L'; precisions = DataType[Float32, Float64])  # reads tril(A) only
+isapprox(reconstruct_matrix(M), tril(A); rtol = 1e-5)
 
-julia> isapprox(reconstruct_matrix(M), tril(A); rtol = 1e-5)
+# output
+
 true
 ```
 """
@@ -122,13 +124,16 @@ scale.
 
 # Examples
 ```jldoctest
-julia> using NextLA.MixedPrecision, LinearAlgebra
+using NextLA, NextLA.MixedPrecision, LinearAlgebra
 
-julia> A = rand(1024, 1024); S = A + A';
+A = rand(1024, 1024)
+S = A + A'
 
-julia> M = SymmMixedPrec(S, 'L'; precisions = DataType[Float32, Float64]);
+M = SymmMixedPrec(S, 'L'; precisions = DataType[Float32, Float64])
+reconstruct_matrix(TriMixedPrec(M)) == tril(reconstruct_matrix(M))
 
-julia> reconstruct_matrix(TriMixedPrec(M)) == tril(reconstruct_matrix(M))
+# output
+
 true
 ```
 """

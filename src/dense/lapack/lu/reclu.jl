@@ -54,13 +54,15 @@ rows without pivoting, keeping the bulk of operations in `A`'s precision.
 
 # Examples
 ```jldoctest
-julia> using LinearAlgebra
+using NextLA, LinearAlgebra
 
-julia> A = rand(1024, 1024) + 1024I;   # diagonally dominant: needs no pivoting
+A = rand(1024, 1024) + 1024I  # diagonally dominant: needs no pivoting
 
-julia> F = lu_recursive!(copy(A), 256);
+F = lu_recursive!(copy(A), 256)
+UnitLowerTriangular(F) * UpperTriangular(F) ≈ A
 
-julia> UnitLowerTriangular(F) * UpperTriangular(F) ≈ A
+# output
+
 true
 ```
 """
@@ -144,15 +146,18 @@ square, and this when it is not.
 
 # Examples
 ```jldoctest
-julia> using LinearAlgebra
+using NextLA, LinearAlgebra
 
-julia> A = rand(2048, 1024); A[1:1024, :] += 2048I;   # tall, needs no pivoting
+A = rand(2048, 1024)
+A[1:1024, :] += 2048I  # tall, needs no pivoting
 
-julia> F = lu_recursive_nopiv!(copy(A), 256);
+F = lu_recursive_nopiv!(copy(A), 256)
+L = tril(F, -1) + Matrix(I, 2048, 1024)
+U = triu(F[1:1024, :])
+L * U ≈ A
 
-julia> L = tril(F, -1) + Matrix(I, 2048, 1024); U = triu(F[1:1024, :]);
+# output
 
-julia> L * U ≈ A
 true
 ```
 """

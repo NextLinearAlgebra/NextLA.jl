@@ -157,12 +157,16 @@ Backends may still reject unsupported storage and compute type combinations.
 
 # Examples
 ```jldoctest
-julia> A = rand(Float16, 1024, 1024); C = zeros(Float32, 1024, 1024);
+using NextLA
 
-julia> default_compute_type(1.0, A, A, 0.0, A)   # the Float64 scalars take no part
-Float16
+A = rand(Float16, 1024, 1024)
+C = zeros(Float32, 1024, 1024)
 
-julia> default_compute_type(1.0, A, A, 0.0, C) === Float32
+default_compute_type(1.0, A, A, 0.0, A) === Float16 &&  # the Float64 scalars take no part
+    default_compute_type(1.0, A, A, 0.0, C) === Float32
+
+# output
+
 true
 ```
 """
@@ -193,10 +197,12 @@ See also [`aligned_leading_dimension`](@ref), [`is_gemm_aligned`](@ref).
 
 # Examples
 ```jldoctest
-julia> gemm_alignment_quantum(Float16)
-8
+using NextLA
 
-julia> gemm_alignment_quantum(Float64) * sizeof(Float64) == 16
+gemm_alignment_quantum(Float16) == 8 && gemm_alignment_quantum(Float64) * sizeof(Float64) == 16
+
+# output
+
 true
 ```
 """
@@ -240,10 +246,12 @@ leading dimension it reports whether columns do.
 
 # Examples
 ```jldoctest
-julia> is_gemm_aligned(Float16, 4097)
-false
+using NextLA
 
-julia> is_gemm_aligned(Float16, aligned_leading_dimension(Float16, 4097))
+!is_gemm_aligned(Float16, 4097) && is_gemm_aligned(Float16, aligned_leading_dimension(Float16, 4097))
+
+# output
+
 true
 ```
 """

@@ -114,11 +114,17 @@ intermediate (`Tin`) or final (`Tout`) contraction stage.
 
 # Examples
 ```jldoctest
-julia> A = rand(1024, 1024, 4); B = rand(1024, 1024, 4); C = zeros(1024, 1024, 4);
+using NextLA
 
-julia> NextLA.precision_gemm_batched!('N', 'N', 1.0, A, B, 0.0, C, NextLA.GEMMCompute{Float64}());
+A = rand(1024, 1024, 4)
+B = rand(1024, 1024, 4)
+C = zeros(1024, 1024, 4)
 
-julia> all(C[:, :, i] ≈ A[:, :, i] * B[:, :, i] for i in 1:4)
+NextLA.precision_gemm_batched!('N', 'N', 1.0, A, B, 0.0, C, NextLA.GEMMCompute{Float64}())
+all(C[:, :, i] ≈ A[:, :, i] * B[:, :, i] for i in 1:4)
+
+# output
+
 true
 ```
 """
@@ -172,11 +178,17 @@ end
 
 # Examples
 ```jldoctest
-julia> A = rand(Float32, 1024, 1024); B = rand(Float32, 1024, 1024); C = zeros(Float32, 1024, 1024);
+using NextLA
 
-julia> NextLA.precision_gemm!('N', 'N', 1f0, A, B, 0f0, C, NextLA.GEMMCompute{Float32}());
+A = rand(Float32, 1024, 1024)
+B = rand(Float32, 1024, 1024)
+C = zeros(Float32, 1024, 1024)
 
-julia> C ≈ A * B
+NextLA.precision_gemm!('N', 'N', 1f0, A, B, 0f0, C, NextLA.GEMMCompute{Float32}())
+C ≈ A * B
+
+# output
+
 true
 ```
 """

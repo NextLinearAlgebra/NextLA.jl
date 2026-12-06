@@ -58,13 +58,18 @@ should be performed by higher-level interfaces.
 
 # Examples
 ```jldoctest
-julia> alpha = rand(); x = rand(1023); y = [alpha; x];
+using NextLA
 
-julia> beta, tau = NextLA.larfg!(1024, alpha, x, 1, 0.0);   # x now holds v[2:end]
+alpha = rand()
+x = rand(1023)
+y = [alpha; x]
 
-julia> v = [1; x];
+beta, tau = NextLA.larfg!(1024, alpha, x, 1, 0.0)  # x now holds v[2:end]
+v = [1; x]
+y - tau * v * (v' * y) ≈ [beta; zeros(1023)]  # H * y = [beta; 0]
 
-julia> y - tau * v * (v' * y) ≈ [beta; zeros(1023)]   # H * y = [beta; 0]
+# output
+
 true
 ```
 """
@@ -155,13 +160,18 @@ If `x` is empty, `alpha` is returned unchanged and `tau` is zero.
 
 # Examples
 ```jldoctest
-julia> alpha = rand(); x = rand(1023); y = [alpha; x];
+using NextLA
 
-julia> beta, tau = NextLA.larfg!(alpha, x, 1, 0.0);   # x now holds v[2:end]
+alpha = rand()
+x = rand(1023)
+y = [alpha; x]
 
-julia> v = [1; x];
+beta, tau = NextLA.larfg!(alpha, x, 1, 0.0)  # x now holds v[2:end]
+v = [1; x]
+y - tau * v * (v' * y) ≈ [beta; zeros(1023)]  # H * y = [beta; 0]
 
-julia> y - tau * v * (v' * y) ≈ [beta; zeros(1023)]   # H * y = [beta; 0]
+# output
+
 true
 ```
 

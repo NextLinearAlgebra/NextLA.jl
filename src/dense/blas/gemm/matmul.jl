@@ -128,13 +128,18 @@ Shapes that do not fit throw `DimensionMismatch`.
 
 # Examples
 ```jldoctest
-julia> A = rand(1024, 1024); B = rand(1024, 1024); C = rand(1024, 1024);
+using NextLA
 
-julia> C0 = copy(C);
+A = rand(1024, 1024)
+B = rand(1024, 1024)
+C = rand(1024, 1024)
+C0 = copy(C)
 
-julia> GEMM_ADD!(A, B, C, 2.0);   # C += 2AB
+GEMM_ADD!(A, B, C, 2.0)  # C += 2AB
+C ≈ C0 + 2.0 * A * B
 
-julia> C ≈ C0 + 2.0 * A * B
+# output
+
 true
 ```
 """
@@ -153,13 +158,18 @@ end
 
 # Examples
 ```jldoctest
-julia> A = rand(1024, 1024); B = rand(1024, 1024); C = rand(1024, 1024);
+using NextLA
 
-julia> A0 = copy(A);
+A = rand(1024, 1024)
+B = rand(1024, 1024)
+C = rand(1024, 1024)
+A0 = copy(A)
 
-julia> GEMM_SUB!(A, B, C);   # A -= BC; the output is the first argument
+GEMM_SUB!(A, B, C)  # A -= BC; the output is the first argument
+A ≈ A0 - B * C
 
-julia> A ≈ A0 - B * C
+# output
+
 true
 ```
 """

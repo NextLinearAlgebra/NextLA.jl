@@ -175,9 +175,9 @@ With an off-diagonal block narrower than `Float32`, [`recgemm!`](@ref) (and so t
 product's error is that of the block's storage. A `Float16` block is then updated in place with
 `Float32` sums, on tensor cores on a GPU, and its scale is raised if the result overflows. On Metal
 and oneAPI, which have no mixed-type GEMM, the operands are not rounded and the product runs in
-`Float32`. When the top-level off-diagonal blocks are narrower than `Float32`, the `Float32` GEMMs of
-`recgemm!` and `lu_recursive!` may run on TF32 tensor cores on CUDA, which keeps the error at the
-level the `Float16` blocks already cost.
+`Float32`. When the top-level off-diagonal blocks are narrower than `Float32`, the `Float32` GEMMs
+inside `lu_recursive!` may run on TF32 tensor cores on CUDA, which keeps the error at the level the
+`Float16` blocks already cost. `recgemm!` called on its own keeps them in `Float32`.
 
 [`recsyrk!`](@ref) updates a `Float64` leaf from `Float16` or `Float32` rows by forming the product in
 `Float32` (summed in `Float32`) and adding it into the leaf in `Float64`; the leaf itself is never

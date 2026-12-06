@@ -184,17 +184,21 @@ matrix-matrix operations rather than individual elementary reflectors.
 
 # Examples
 ```jldoctest
-julia> using LinearAlgebra
+using NextLA, LinearAlgebra
 
-julia> A = rand(1024, 1024); F = copy(A); T = zeros(64, 1024);
+A = rand(1024, 1024)
+F = copy(A)
+T = zeros(64, 1024)
 
-julia> NextLA.geqrt!(F, T);
+NextLA.geqrt!(F, T)
+C = rand(1024, 1024)
+C0 = copy(C)
 
-julia> C = rand(1024, 1024); C0 = copy(C);
+NextLA.unmqr!('L', 'C', F, T, C)  # C := Qᴴ * C
+C ≈ qr(A).Q' * C0
 
-julia> NextLA.unmqr!('L', 'C', F, T, C);   # C := Qᴴ * C
+# output
 
-julia> C ≈ qr(A).Q' * C0
 true
 ```
 """

@@ -26,17 +26,20 @@ exported surface.
 
 # Examples
 ```jldoctest; filter = r"└ @ NextLA .*"
-julia> using LinearAlgebra
+using NextLA, LinearAlgebra
 
-julia> A = rand(1024, 512, 4); C = zeros(1024, 1024, 4);
+A = rand(1024, 512, 4)
+C = zeros(1024, 1024, 4)
 
-julia> NextLA.syrk_batched!('L', 'N', 1.0, A, 0.0, C);   # on the CPU this loops syrk! and says so
+NextLA.syrk_batched!('L', 'N', 1.0, A, 0.0, C)  # on the CPU this loops syrk! and says so
+all(LowerTriangular(C[:, :, i]) ≈ LowerTriangular(A[:, :, i] * A[:, :, i]') for i in 1:4)
+
+# output
+
 ┌ Warning: syrk_batched! has no native batched SYRK here; looping syrk!
 │   backend = "Array{Float64, 3}"
 │   layout = :strided
 └ @ NextLA src/dense/blas/syrk/syrk_batched.jl
-
-julia> all(LowerTriangular(C[:, :, i]) ≈ LowerTriangular(A[:, :, i] * A[:, :, i]') for i in 1:4)
 true
 ```
 """

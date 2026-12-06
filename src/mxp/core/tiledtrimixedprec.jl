@@ -38,13 +38,15 @@ finite, `uplo` 'L' or 'U' and `threshold` at least 1.
 
 # Examples
 ```jldoctest
-julia> using NextLA.MixedPrecision, LinearAlgebra
+using NextLA, NextLA.MixedPrecision, LinearAlgebra
 
-julia> A = rand(1024, 1024);
+A = rand(1024, 1024)
 
-julia> M = TiledTriMixedPrec(A, 'L'; precisions = DataType[Float32, Float64], threshold = 256);   # 4 × 4 tiles
+M = TiledTriMixedPrec(A, 'L'; precisions = DataType[Float32, Float64], threshold = 256)  # 4 × 4 tiles
+isapprox(reconstruct_matrix(M), tril(A); rtol = 1e-5)
 
-julia> isapprox(reconstruct_matrix(M), tril(A); rtol = 1e-5)
+# output
+
 true
 ```
 """

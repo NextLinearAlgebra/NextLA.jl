@@ -42,17 +42,17 @@ Uses recursive divide-and-conquer approach that:
 
 # Examples
 ```jldoctest
-julia> using LinearAlgebra
+using NextLA, LinearAlgebra
 
-julia> n = 1024;
+n = 1024
+A = rand(n, n) + n * I
+B = rand(n, 256)
 
-julia> A = rand(n, n) + n * I;
+C = unified_rectrxm!('L', 'U', 'N', 1.0, 'M', A, copy(B))
+unified_rectrxm!('L', 'U', 'N', 1.0, 'S', A, C) ≈ B
 
-julia> B = rand(n, 256);
+# output
 
-julia> C = unified_rectrxm!('L', 'U', 'N', 1.0, 'M', A, copy(B));
-
-julia> unified_rectrxm!('L', 'U', 'N', 1.0, 'S', A, C) ≈ B
 true
 ```
 """

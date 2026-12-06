@@ -22,17 +22,18 @@ in the other triangle; `reconstruct_matrix(A)` would mirror it into both.
 
 # Examples
 ```jldoctest
-julia> using NextLA.MixedPrecision, LinearAlgebra
+using NextLA, NextLA.MixedPrecision, LinearAlgebra
 
-julia> A = rand(1024, 1024); S = A * A' + 1024I;
+A = rand(1024, 1024)
+S = A * A' + 1024I
+M = SymmMixedPrec(S, 'L'; precisions = DataType[Float32, Float64])
 
-julia> M = SymmMixedPrec(S, 'L'; precisions = DataType[Float32, Float64]);
+potrf_recursive!(M)
+L = reconstruct_matrix(TriMixedPrec(M))
+isapprox(L, cholesky(S).L; rtol = 1e-5)
 
-julia> potrf_recursive!(M);
+# output
 
-julia> L = reconstruct_matrix(TriMixedPrec(M));
-
-julia> isapprox(L, cholesky(S).L; rtol = 1e-5)
 true
 ```
 """

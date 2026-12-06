@@ -44,7 +44,7 @@ element types (other types fall back to the portable path where one exists).
 
 | Routine                                  | CPU         | CUDA     | AMDGPU   | oneAPI   | Metal    |
 |:-----------------------------------------|:------------|:---------|:---------|:---------|:---------|
-| [`gemm!`](@ref), [`recgemm!`](@ref)      | BLAS        | vendor (`Float32`), `mul!` otherwise | `mul!`   | `mul!`   | `mul!`   |
+| [`gemm!`](@ref), [`recgemm!`](@ref)      | BLAS        | vendor (`Float32`, `Float64`; `Float16` through `gemmEx!`), `mul!` otherwise | `mul!`   | `mul!`   | `mul!`   |
 | [`gemmEx!`](@ref) (mixed types)          | portable    | vendor   | vendor   | —        | —        |
 | [`gemm_batched!`](@ref)                  | loop        | vendor   | vendor   | vendor (no pointer form) | vendor (3-D only) |
 | [`trsm!`](@ref), [`unified_rectrxm!`](@ref) | portable | vendor + portable | vendor + portable | portable | portable |
@@ -67,13 +67,14 @@ Notes:
   accepts any combination and accumulates in `compute_type`. oneAPI and Metal throw.
 - [`trsm!`](@ref) reaches cuBLAS/rocBLAS `trsm!` for `Float32`, `Float64`, `ComplexF32` and
   `ComplexF64` dense matrices; `Float16`, views on AMDGPU and the other backends take the recursion;
-  on CUDA, views go to cuBLAS too (a view whose rows are not consecutive is copied first). When the
-  recursion runs on CUDA (`Float16`, and the leaves of the mixed-precision solve), its leaf solves
-  and multiplies are cuBLAS `trsm!`/`trmm!` and its updates are cuBLAS GEMMs; `Float16` is worked in
-  `Float32` copies, as cuBLAS has no `Float16` TRSM.
-- [`gemm!`](@ref) on CUDA sends `Float32` matrices, views and transposes to cuBLAS, and `Float16`
-  too, through `gemmEx!` with `Float32` sums. Other types call `mul!`, which for a view of a device
-  array can reach a generic GPU kernel, except when the output shares a device buffer with an input
+  on CUDA, views go to cuBLAS too (a view whose rows are not consecutive is copied first).
+  [`unified_rectrxm!`](@ref) itself recurses on CUDA for every element type, down to 256-row blocks
+  for a solve and 16-row blocks for a multiply. Those blocks are cuBLAS `trsm!`/`trmm!`, and the
+  updates between them are cuBLAS GEMMs (`Sgemm`/`Dgemm`). `Float16` blocks are solved in `Float32`
+  copies, as cuBLAS has no `Float16` TRSM, and `Float16` updates sum in `Float32`.
+- [`gemm!`](@ref) on CUDA sends `Float32` and `Float64` matrices, views and transposes to cuBLAS
+  (`Sgemm`/`Dgemm`), and `Float16` too, through `gemmEx!` with `Float32` sums. Other types call
+  `mul!`, which for a view of a device array can reach a generic GPU kernel, except when the output shares a device buffer with an input
   without overlapping it (a one-column block of a recursion, which newer Julia versions' `mul!`
   refuses): that case goes to cuBLAS too.
 - `larfb!`, and so `unmqr!`, applies the block reflector with cuBLAS GEMM/TRMM on CUDA for `Float32`

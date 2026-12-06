@@ -94,13 +94,15 @@ at most 32.
 
 # Examples
 ```jldoctest
-julia> using LinearAlgebra
+using NextLA, LinearAlgebra
 
-julia> A = rand(1024, 1024);
+A = rand(1024, 1024)
 
-julia> F, p, info = lu_base!(copy(A));
+F, p, info = lu_base!(copy(A))
+info == 0 && UnitLowerTriangular(F) * UpperTriangular(F) ≈ A[p, :]
 
-julia> info == 0 && UnitLowerTriangular(F) * UpperTriangular(F) ≈ A[p, :]
+# output
+
 true
 ```
 """

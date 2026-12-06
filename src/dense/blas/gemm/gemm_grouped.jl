@@ -25,9 +25,13 @@ end
 
 # Examples
 ```jldoctest
-julia> A = rand(1024, 1024);
+using NextLA
 
-julia> NextLA.supports_grouped_gemm(NextLA.get_backend(A))   # the CPU runs grouped GEMM as a loop
+A = rand(1024, 1024)
+NextLA.supports_grouped_gemm(NextLA.get_backend(A))  # the CPU runs grouped GEMM as a loop
+
+# output
+
 true
 ```
 """
@@ -46,12 +50,16 @@ implements the same semantics with an ordinary GEMM loop.
 
 # Examples
 ```jldoctest
-julia> tasks = [NextLA.GroupedGemmTask('N', 'N', 1.0, rand(1024, 512), rand(512, 2048), 0.0, zeros(1024, 2048)),
-                NextLA.GroupedGemmTask('N', 'T', 1.0, rand(2048, 1024), rand(512, 1024), 0.0, zeros(2048, 512))];
+using NextLA
 
-julia> NextLA.precision_gemm_grouped!(tasks, NextLA.GEMMCompute{Float64}());
+tasks = [NextLA.GroupedGemmTask('N', 'N', 1.0, rand(1024, 512), rand(512, 2048), 0.0, zeros(1024, 2048)),
+         NextLA.GroupedGemmTask('N', 'T', 1.0, rand(2048, 1024), rand(512, 1024), 0.0, zeros(2048, 512))]
 
-julia> tasks[1].C ≈ tasks[1].A * tasks[1].B && tasks[2].C ≈ tasks[2].A * transpose(tasks[2].B)
+NextLA.precision_gemm_grouped!(tasks, NextLA.GEMMCompute{Float64}())
+tasks[1].C ≈ tasks[1].A * tasks[1].B && tasks[2].C ≈ tasks[2].A * transpose(tasks[2].B)
+
+# output
+
 true
 ```
 """

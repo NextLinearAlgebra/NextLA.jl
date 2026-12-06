@@ -41,17 +41,17 @@ way. Build the container from the transposed matrix, or factor `A` and solve wit
 
 # Examples
 ```jldoctest
-julia> using NextLA.MixedPrecision, LinearAlgebra
+using NextLA, NextLA.MixedPrecision, LinearAlgebra
 
-julia> A = rand(1024, 1024) + 1024I;   # diagonally dominant: no pivoting needed
+A = rand(1024, 1024) + 1024I  # diagonally dominant: no pivoting needed
+M = FullMixedPrec(A; precisions = DataType[Float32, Float64])
 
-julia> M = FullMixedPrec(A; precisions = DataType[Float32, Float64]);
+lu_recursive!(M)
+F = reconstruct_matrix(M)  # L below the diagonal, U on and above it
+isapprox(UnitLowerTriangular(F) * UpperTriangular(F), A; rtol = 1e-5)
 
-julia> lu_recursive!(M);
+# output
 
-julia> F = reconstruct_matrix(M);   # L below the diagonal, U on and above it
-
-julia> isapprox(UnitLowerTriangular(F) * UpperTriangular(F), A; rtol = 1e-5)
 true
 ```
 """
