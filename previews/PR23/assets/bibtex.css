@@ -1,5 +1,22 @@
-/* BibTeX boxes on the Citing page wrap long lines instead of scrolling sideways. */
+/* BibTeX on the Citing page: bibtex.js replaces each block with a "Copy BibTeX" button. */
+.bibtex-copy {
+  margin: 0 0 1.25em;
+}
+.bibtex-copy-row {
+  margin-top: 0.75em;
+  text-align: right;
+}
+.bibtex-copy-row .bibtex-copy {
+  margin: 0;
+}
+/* Without JavaScript (or when copying fails) the block shows, and wraps long lines instead of
+   scrolling sideways. */
 pre code.language-bibtex {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+/* The button on the citation box's last line, at the right. */
+.bibtex-copy.bibtex-copy-inline {
+  float: right;
+  margin: 0 0 0 1em;
 }

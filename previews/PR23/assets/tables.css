@@ -1,0 +1,5 @@
+/* A name in a table's first column (an option such as --acc-max) stays on one line on wide screens; the other
+   columns wrap. On a phone it may wrap, so the table fits the screen. */
+@media screen and (min-width: 600px) {
+  #documenter .content table td:first-child code { white-space: nowrap; }
+}
