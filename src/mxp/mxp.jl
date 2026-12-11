@@ -11,6 +11,8 @@ using LinearAlgebra
 import ..NextLA: recgemm!, recsyrk!, potrf_recursive!, lu_recursive!,
                  unified_rectrxm!
 
+import ..NextLA
+using ..NextLA: AbstractKernelBackend, DefaultKernels, CuTileKernels, LevelKernels
 using ..NextLA: _gemm_dispatch!, _syrk_dispatch!, _rec_split, unified_rec,
                 LU_BLOCK_SIZE, POTRF_BLOCK_SIZE, RECSYRK_PARALLEL_THRESHOLD, _BFloat16
 
@@ -25,6 +27,7 @@ include("tiledtrimixedprec.jl")
 include("adaptive.jl")
 include("quantize.jl")
 
+include("kernels.jl")
 include("gemm/recgemm_mixedprec.jl")
 include("trsm/rectrxm_mixed.jl")
 include("lu/reclu_mixedprec.jl")

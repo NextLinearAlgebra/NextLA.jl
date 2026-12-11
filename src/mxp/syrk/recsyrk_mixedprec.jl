@@ -14,16 +14,19 @@ of its type. When the first diagonal block of the top level
 has more than `RECSYRK_PARALLEL_THRESHOLD` rows, the two diagonal halves run on separate threads,
 so a task is spawned only when it has that much work.
 """
-function recsyrk!(alpha::Number, A::AbstractMatrix, beta::Number, C::SymmMixedPrec)
+function recsyrk!(alpha::Number, A::AbstractMatrix, beta::Number, C::SymmMixedPrec;
+                  kernels::AbstractKernelBackend=DefaultKernels())
     size(A, 1) == size(C, 1) || throw(DimensionMismatch("A must have $(size(C, 1)) rows, like C"))
     parallel = C.Base === nothing && size(C.A11, 1) > RECSYRK_PARALLEL_THRESHOLD
-    return _recsyrk_mixed!(alpha, A, beta, C; parallel=parallel)
+    # Device kernels are launched from one task.
+    parallel &= kernels isa DefaultKernels
+    return _recsyrk_mixed!(alpha, A, beta, C; parallel=parallel, kernels=kernels)
 end
 
 function _recsyrk_mixed!(alpha::Number, A::AbstractMatrix, beta::Number, C::SymmMixedPrec;
-                        parallel::Bool)
+                        parallel::Bool, kernels::AbstractKernelBackend=DefaultKernels())
     if C.Base !== nothing
-        recsyrk!(alpha / C.Base_scale, A, beta, C.Base; uplo=C.uplo)
+        _ksyrk!(kernels, C.uplo, alpha / C.Base_scale, A, beta, C.Base)
         return C
     end
 
@@ -31,17 +34,17 @@ function _recsyrk_mixed!(alpha::Number, A::AbstractMatrix, beta::Number, C::Symm
     A1, A2 = view(A, 1:n1, :), view(A, n1+1:size(A, 1), :)
     a = alpha / C.OffDiag_scale
     C.OffDiag_scale = _update_block!(C.OffDiag, C.OffDiag_scale) do P
-        C.uplo == 'L' ? _syrk_dispatch!(:GEMM, a, A2, A1, beta, P) : _syrk_dispatch!(:GEMM, a, A1, A2, beta, P)
+        C.uplo == 'L' ? _kgemm_nt!(kernels, a, A2, A1, beta, P) : _kgemm_nt!(kernels, a, A1, A2, beta, P)
     end
 
     if parallel
         @sync begin
-            Threads.@spawn _recsyrk_mixed!(alpha, A1, beta, C.A11; parallel=false)
-            Threads.@spawn _recsyrk_mixed!(alpha, A2, beta, C.A22; parallel=false)
+            Threads.@spawn _recsyrk_mixed!(alpha, A1, beta, C.A11; parallel=false, kernels=kernels)
+            Threads.@spawn _recsyrk_mixed!(alpha, A2, beta, C.A22; parallel=false, kernels=kernels)
         end
     else
-        _recsyrk_mixed!(alpha, A1, beta, C.A11; parallel=false)
-        _recsyrk_mixed!(alpha, A2, beta, C.A22; parallel=false)
+        _recsyrk_mixed!(alpha, A1, beta, C.A11; parallel=false, kernels=kernels)
+        _recsyrk_mixed!(alpha, A2, beta, C.A22; parallel=false, kernels=kernels)
     end
     return C
 end

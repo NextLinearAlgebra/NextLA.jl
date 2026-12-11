@@ -93,11 +93,11 @@ end
 
 # C = alpha * block * X + beta * C on the left, or alpha * X * block + beta * C
 # on the right: the off-diagonal block multiplies X from the side A is on.
-function _side_gemm!(side::Char, alpha, block, X, beta, C)
+function _side_gemm!(side::Char, alpha, block, X, beta, C, kb::AbstractKernelBackend=DefaultKernels())
     if side == 'L'
-        return _gemm_dispatch!(alpha, block, X, beta, C)
+        return _kgemm!(kb, alpha, block, X, beta, C)
     else
-        return _gemm_dispatch!(alpha, X, block, beta, C)
+        return _kgemm!(kb, alpha, X, block, beta, C)
     end
 end
 
@@ -119,13 +119,13 @@ end
 # the two is narrower is widened for the call. The leaf's scale is applied
 # before the result goes back into B, so a narrow B only sees the final values.
 function _leaf!(func::Char, side::Char, uplo::Char, diag::Char, block::AbstractMatrix, scale,
-                B::AbstractMatrix, threshold::Integer)
+                B::AbstractMatrix, threshold::Integer, kb::AbstractKernelBackend=DefaultKernels())
     T_block, T_B = eltype(block), eltype(B)
     T_work = promote_type(T_block, T_B)
     block_work = T_block == T_work ? block : T_work.(block)
     B_work = T_B == T_work ? B : T_work.(B)
 
-    unified_rec(func, side, uplo, block_work, size(block_work, 1), B_work, threshold; unitdiag=(diag == 'U'))
+    _ktrxm_leaf!(kb, func, side, uplo, diag, block_work, B_work, threshold)
     _unscale!(func, B_work, scale)
 
     B_work === B || copy!(B, B_work)
@@ -144,7 +144,7 @@ _narrow(X::AbstractMatrix, ::Type{T}, ::Type{S}) where {T, S} =
 # right). `scale` is the block's scale, which turns its stored values back into
 # real ones.
 function _offdiag_update!(func::Char, side::Char, target::AbstractMatrix, block::AbstractMatrix,
-                          source::AbstractMatrix, scale)
+                          source::AbstractMatrix, scale, kb::AbstractKernelBackend=DefaultKernels())
     sign = func == 'S' ? -1 : 1
     T_block, T_target = eltype(block), eltype(target)
 
@@ -158,7 +158,7 @@ function _offdiag_update!(func::Char, side::Char, target::AbstractMatrix, block:
     # Case 1: the block is at least as wide as target. Nothing is narrowed; the
     # product goes straight into target.
     if T_block == T_target || promote_type(T_block, T_target) == T_block
-        return _side_gemm!(side, sign * scale, block, source, one(T_target), target)
+        return _side_gemm!(side, sign * scale, block, source, one(T_target), target, kb)
     end
 
     # Case 2: the block is narrower than target, the usual case. The product
@@ -171,10 +171,10 @@ function _offdiag_update!(func::Char, side::Char, target::AbstractMatrix, block:
     T_accumulate = sizeof(T_block) < 4 ? Float32 : T_block
     alpha = T_accumulate(sign * Float64(scale) * Float64(source_scale))
     if T_accumulate == T_target
-        _side_gemm!(side, alpha, block, source_narrow, one(T_target), target)
+        _side_gemm!(side, alpha, block, source_narrow, one(T_target), target, kb)
     else
         partial = similar(target, T_accumulate, size(target))
-        _side_gemm!(side, alpha, block, source_narrow, zero(T_accumulate), partial)
+        _side_gemm!(side, alpha, block, source_narrow, zero(T_accumulate), partial, kb)
         target .+= partial
     end
     return target
@@ -185,10 +185,10 @@ end
 # ---------------------------------------------------------------------------
 
 function _rec_mixed!(func::Char, side::Char, uplo::Char, diag::Char, A::_RecMixedPrecOrTransposed,
-                     B::AbstractMatrix, threshold::Integer)
+                     B::AbstractMatrix, threshold::Integer, kb::AbstractKernelBackend=DefaultKernels())
     if _is_leaf(A)
         block, scale = _leaf_block(A)
-        return _leaf!(func, side, uplo, diag, block, scale, B, threshold)
+        return _leaf!(func, side, uplo, diag, block, scale, B, threshold, kb)
     end
 
     A11, A22, offdiag, scale, mid = _children(A, uplo)
@@ -209,19 +209,19 @@ function _rec_mixed!(func::Char, side::Char, uplo::Char, diag::Char, A::_RecMixe
     end
 
     # Step 1: the first half.
-    _rec_mixed!(func, side, uplo, diag, A_first, B_first, threshold)
+    _rec_mixed!(func, side, uplo, diag, A_first, B_first, threshold, kb)
 
     # Step 2: the off-diagonal update. A solve takes the half it has just solved
     # out of the half still to come. A multiply adds the half not yet multiplied
     # (still the original values) into the half already done.
     if func == 'S'
-        _offdiag_update!(func, side, B_second, offdiag, B_first, scale)
+        _offdiag_update!(func, side, B_second, offdiag, B_first, scale, kb)
     else
-        _offdiag_update!(func, side, B_first, offdiag, B_second, scale)
+        _offdiag_update!(func, side, B_first, offdiag, B_second, scale, kb)
     end
 
     # Step 3: the second half.
-    _rec_mixed!(func, side, uplo, diag, A_second, B_second, threshold)
+    _rec_mixed!(func, side, uplo, diag, A_second, B_second, threshold, kb)
     return B
 end
 
@@ -243,9 +243,10 @@ function unified_rec_mixed(
     func::Char, side::Char, uplo::Char, diag::Char,
     A::_RecMixedPrecOrTransposed,
     B::AbstractMatrix,
-    threshold::Integer=256
+    threshold::Integer=256;
+    kernels::AbstractKernelBackend=DefaultKernels()
 )
-    return _rec_mixed!(func, side, uplo, diag, A, B, threshold)
+    return _rec_mixed!(func, side, uplo, diag, A, B, threshold, kernels)
 end
 
 function unified_rec_mixed(
@@ -268,7 +269,8 @@ ones.
 """
 function unified_rectrxm!(
         side::Char, uplo::Char, trans::Char, diag::Char, alpha::Number, func::Char,
-        A::_RecMixedPrec, B::AbstractMatrix
+        A::_RecMixedPrec, B::AbstractMatrix;
+        kernels::AbstractKernelBackend=DefaultKernels()
     )
     side in ('L', 'R') || throw(ArgumentError("side must be 'L' or 'R', got '$side'"))
     uplo in ('L', 'U') || throw(ArgumentError("uplo must be 'L' or 'U', got '$uplo'"))
@@ -277,7 +279,7 @@ function unified_rectrxm!(
     func in ('S', 'M') || throw(ArgumentError("func must be 'S' or 'M', got '$func'"))
     op_A, op_uplo = trans == 'N' ? (A, uplo) : (transpose(A), uplo == 'L' ? 'U' : 'L')
     func == 'S' && (B .= alpha .* B)
-    unified_rec_mixed(func, side, op_uplo, diag, op_A, B)
+    unified_rec_mixed(func, side, op_uplo, diag, op_A, B; kernels=kernels)
     func == 'M' && (B .= alpha .* B)
     return B
 end

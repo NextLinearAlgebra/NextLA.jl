@@ -63,12 +63,18 @@ end
 
 @inline _stored(i::Int, j::Int, uplo::Char) = uplo == 'L' ? i >= j : i <= j
 
+# The `uplo` triangle of A with zeros in the other half, as a new array of A's
+# kind. One broadcast, so it runs on a device array and on a view of one, where
+# `tril` and `triu` reach for a host pointer.
+_stored_triangle(A::AbstractMatrix, uplo::Char) =
+    ifelse.(_stored.(axes(A, 1), axes(A, 2)', uplo), A, zero(eltype(A)))
+
 function _triangular_tree(::Type{C}, A::AbstractMatrix, uplo::Char, precisions::AbstractVector{DataType}, ::Type{S}) where {C, S<:AbstractFloat}
     n = size(A, 1)
     T_Base = precisions[end]
     unit_scale = one(S)
     if length(precisions) == 1 || n == 1
-        base, base_scale = _store(uplo == 'L' ? tril(A) : triu(A), T_Base, S)
+        base, base_scale = _store(_stored_triangle(A, uplo), T_Base, S)
         return C{T_Base, S}(
             nothing, nothing, nothing,
             unit_scale, base_scale, base, uplo, n

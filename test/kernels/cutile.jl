@@ -131,7 +131,10 @@ Base.invokelatest() do
             R = tri(uplo, -1.5 .* P .+ 0.5 .* Ch)
             @test syrk!(CuTileKernels(precision=p), uplo, trans, -1.5, A, 0.5, C) === C
             F = f64(C)
-            @test norm(tri(uplo, F) - R) / norm(R) < tol
+            # Relative to the size of the terms, not of their sum: alpha and beta
+            # have opposite signs here, and on a 1 x 1 result the sum can cancel.
+            Pabs = trans == 'N' ? abs.(Ah) * abs.(Ah)' : abs.(Ah)' * abs.(Ah)
+            @test norm(tri(uplo, F) - R) / norm(tri(uplo, 1.5 .* Pabs .+ 0.5 .* abs.(Ch))) < tol
             @test (F - tri(uplo, F)) == (Ch - tri(uplo, Ch))        # other triangle untouched
         end
 
@@ -259,6 +262,44 @@ Base.invokelatest() do
             end
             A = CuArray(Float32[1 2; 2 1])
             @test potrf!(CuTileKernels(), 'L', A)[2] == 2
+        end
+    end
+
+    # The mixed-storage container of NextLA.MixedPrecision, factored with the
+    # tile kernels under it and with the vendor kernels: same container, same
+    # block precisions, so the two residuals must be of the same size.
+    @testset "cuTile under SymmMixedPrec" begin
+        MP = NextLA.MixedPrecision
+        function mixed_residual(A0, uplo, precisions, kb)
+            H = f64(A0)
+            mp = MP.SymmMixedPrec(A0, uplo; precisions=precisions)
+            @test potrf_recursive!(mp; kernels=kb) === mp
+            F = f64(MP.reconstruct_matrix(MP.TriMixedPrec(mp)))
+            @test uplo == 'L' ? istril(F) : istriu(F)
+            return (uplo == 'L' ? norm(F * F' - H) : norm(F' * F - H)) / norm(H)
+        end
+        @testset "$name $uplo n=$n $kn" for (name, precisions, tol) in (
+                    ("f32", DataType[Float32], 1e-5), ("f32>f32", DataType[Float32, Float32], 1e-5),
+                    ("f16>f32", DataType[Float16, Float32], 2e-3),
+                    ("f16>f16>f32", DataType[Float16, Float16, Float32], 2e-3)),
+                uplo in ('L', 'U'), n in (300, 1000),
+                (kn, kb) in (("tf32x3", CuTileKernels(precision=:tf32x3)), ("native", CuTileKernels()))
+            A0 = CuArray(Float32.(spd(n)))
+            rv = mixed_residual(A0, uplo, precisions, DefaultKernels())
+            rt = mixed_residual(A0, uplo, precisions, kb)
+            @test rt < tol
+            @test rt < 4 * rv + 1e-6
+        end
+        @testset "Float64 leaves" begin
+            A0 = CuArray(Float32.(spd(300)))
+            @test mixed_residual(A0, 'L', DataType[Float32, Float64], CuTileKernels()) < 1e-6
+            # a tensor-core mode has no Float64 path: an error, not a substitution
+            mp = MP.SymmMixedPrec(A0, 'L'; precisions=DataType[Float32, Float64])
+            @test_throws ArgumentError potrf_recursive!(mp; kernels=CuTileKernels(precision=:tf32))
+        end
+        @testset "LevelKernels is refused" begin
+            mp = MP.SymmMixedPrec(CuArray(Float32.(spd(200))), 'L'; precisions=DataType[Float16, Float32])
+            @test_throws ArgumentError potrf_recursive!(mp; kernels=LevelKernels(CuTileKernels(), CuTileKernels()))
         end
     end
 end

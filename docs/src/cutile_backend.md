@@ -131,6 +131,27 @@ kb = LevelKernels(CuTileKernels(precision = :tf32),
 potrf_recursive!(A; kernels = kb)
 ```
 
+## Under the mixed-storage container
+
+The mixed-precision routines of `NextLA.MixedPrecision` take the same keyword:
+
+```julia
+using NextLA.MixedPrecision
+mp = SymmMixedPrec(A, 'L'; precisions = DataType[Float16, Float16, Float32])   # A::CuMatrix{Float32}
+potrf_recursive!(mp; kernels = CuTileKernels(precision = :tf32x3))
+L = reconstruct_matrix(TriMixedPrec(mp))
+```
+
+The container algorithm, its block precisions and its scale factors are the
+same as with the default kernels; only the dense operations under it change.
+Products whose operands are `Float16` blocks run in the FP16 mode (FP16
+operands, FP32 accumulation); products of `Float32` blocks run in the mode the
+backend was built with; leaves of type `Float64` need `:native` or `:fp64`.
+`LevelKernels` is refused here, since the container already varies precision
+by level. `recsyrk!(alpha, A, beta, C::SymmMixedPrec; kernels)` and
+`unified_rectrxm!(..., A, B; kernels)` on a container accept it too (a
+triangular multiply stays on the default kernels: the backends have none).
+
 ## Errors
 
 A matrix that is not positive definite raises `LinearAlgebra.PosDefException`
