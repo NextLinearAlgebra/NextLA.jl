@@ -15,6 +15,7 @@ makedocs(;
     pages=[
         "Home" => "index.md",
         "Mixed precision" => "mixed_precision.md",
+        "cuTile kernel backend" => "cutile_backend.md",
     ],
 )
 
