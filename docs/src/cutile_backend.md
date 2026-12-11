@@ -131,6 +131,27 @@ kb = LevelKernels(CuTileKernels(precision = :tf32),
 potrf_recursive!(A; kernels = kb)
 ```
 
+## The other level-3 routines
+
+`symm!`, `syr2k!` and `trmm!` take a backend in the same way, with the BLAS
+argument list after it:
+
+```julia
+kb = CuTileKernels(precision = :tf32x3)
+symm!(kb, 'L', 'U', alpha, A, B, beta, C)       # C := alpha*A*B + beta*C, A symmetric
+syr2k!(kb, 'L', 'N', alpha, A, B, beta, C)      # C := alpha*(A*B' + B*A') + beta*C, lower triangle
+trmm!(kb, 'L', 'L', 'N', 'U', alpha, A, B)      # B := alpha*A*B, A unit lower triangular
+```
+
+With `PortableKernels()` they run KernelAbstractions kernels (`SYMM_KERNEL!`,
+`SYR2K_KERNEL!`, the recursive TRMM); with `DefaultKernels()` the vendor
+library. The tile SYMM is the GEMM kernel with the tiles of `A` rebuilt from
+the stored triangle; the tile TRMM sums only the tiles inside the triangle and
+works through a scratch matrix of the size of `B` (a grid of blocks cannot
+multiply in place); the tile SYR2K is the SYRK pair of kernels with two
+products per tile. Real element types only: the Hermitian routines need a
+complex type, which Tile IR does not have.
+
 ## Under the mixed-storage container
 
 The mixed-precision routines of `NextLA.MixedPrecision` take the same keyword:

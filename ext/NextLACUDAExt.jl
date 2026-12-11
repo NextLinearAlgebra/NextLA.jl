@@ -9,6 +9,7 @@ include("cuda/potrf.jl")
 include("cuda/syrk.jl")
 include("cuda/trsm.jl")
 include("cuda/rectrxm.jl")
+include("cuda/blas3.jl")
 include("cuda/lu.jl")
 
 end

@@ -74,6 +74,7 @@ include("syrk/syrk.jl")
 # After gemm, syrk and trsm: the kernel backends forward to all three. Before
 # cholesky: potrf_recursive! dispatches through them.
 include("kernels/kernel_backends.jl")
+include("kernels/blas3.jl")
 include("cholesky/potrf_batched.jl")
 include("cholesky/cholesky.jl")
 include("trsm/batched.jl")
