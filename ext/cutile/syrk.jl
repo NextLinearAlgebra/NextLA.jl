@@ -90,15 +90,15 @@ function NextLA.syrk!(kb::CuTileKernels, uplo::Char, trans::Char, alpha::Number,
         _scale_triangle!(C, TACC(beta), lower)
         return C
     end
-    tm, tn, tk = _tile(kb, mode)
+    tm, tn, tk = _tile(kb, mode, n, n)
     t = min(tm, tn)                     # diagonal tiles must be square
     nt = cld(n, t)
     args = (_ta(C), _ta(A), TACC(alpha), TACC(beta), Val(lower), Val(trans != 'N'), Val(ca),
             Val(mode === :tf32x3), Val(iszero(beta)), TACC,
             ct.Constant(t), ct.Constant(tk), ct.Constant(_flush(kb, mode)))
     if nt > 1
-        @cuda backend=cuTile blocks=(nt * (nt - 1)) ÷ 2 _syrk_offdiag_kernel(args...)
+        _launch(_syrk_offdiag_kernel, (nt * (nt - 1)) ÷ 2, args...)
     end
-    @cuda backend=cuTile blocks=nt _syrk_diag_kernel(args...)
+    _launch(_syrk_diag_kernel, nt, args...)
     return C
 end

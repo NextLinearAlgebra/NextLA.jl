@@ -82,7 +82,7 @@ The result is rounded once, to the element type of the destination, on store.
 const CUTILE_PRECISIONS = (:native, :fp64, :fp32, :tf32, :tf32x3, :fp16)
 
 """
-    CuTileKernels(; precision=:native, tile=(0, 0, 0), flush=-1, leaf=64,
+    CuTileKernels(; precision=:native, tile=(0, 0, 0), flush=-1, leaf=32, block=0,
                     trsm_leaf=:invert, potrf_leaf=:tile)
 
 GEMM, SYRK, TRSM and the Cholesky leaf as cuTile.jl tile kernels. Requires
@@ -97,46 +97,58 @@ newer only.
 - `flush`: the number of `tk`-tiles a tensor-core partial sum collects before it
   is added to the running sum with an ordinary IEEE addition. `0` accumulates
   everything in the tensor-core accumulator. `-1` takes the default (`1`).
-- `leaf`: the order of the triangular blocks the single-tile TRSM and Cholesky
-  kernels handle; the recursion goes down to it. A power of two, at most 128.
-- `trsm_leaf`: how a triangular leaf is solved. `:substitute` substitutes in
-  the accumulator type (IEEE arithmetic, no tensor cores). `:invert` inverts
-  each leaf once, also by substitution in the accumulator type, and applies the
-  inverse as a tile product in the backend's precision, which turns the whole
-  solve into multiplications; it is the faster of the two and, like every
-  inverse-based triangular solve, is backward stable only as far as the leaf
-  blocks are well conditioned.
-- `potrf_leaf`: `:tile` factors a leaf with a tile kernel, `:vendor` hands it
-  to [`potrf!`](@ref) (cuSOLVER).
+- `tile = (tm, tn, tk)` left at zero also lets the backend pick smaller tiles
+  for small operands, where the tuned ones would leave most of the GPU idle.
+- `leaf`: the order of the diagonal blocks that a single thread block factors
+  or inverts, held in one tile. A power of two between 16 and 128.
+- `block`: the order below which the Cholesky recursion stops and a blocked,
+  left-looking factorization takes over (two launches per `leaf` columns), and
+  the order of the diagonal blocks whose inverses the triangular solve
+  multiplies by. A power of two, at least `leaf`; `0` takes the default (256).
+- `trsm_leaf`: how the diagonal blocks of a triangular solve are handled.
+  `:invert` (default) inverts every `leaf` block in the accumulator type (IEEE
+  arithmetic), assembles the inverses of the `block`-order diagonal blocks from
+  them with one batched launch pair per doubling, and solves with a block by
+  one tile product; the whole solve is then multiplications. It is the faster
+  of the two and, like every inverse-based triangular solve, is backward
+  stable only as far as the diagonal blocks are well conditioned.
+  `:substitute` recurses down to `leaf` and substitutes there.
+- `potrf_leaf`: `:tile` factors with tile kernels throughout, `:vendor` stops
+  the recursion at the `block_size` passed to `potrf_recursive!` and hands the
+  diagonal blocks to [`potrf!`](@ref) (cuSOLVER).
 """
 struct CuTileKernels <: AbstractKernelBackend
     precision::Symbol
     tile::NTuple{3,Int}
     flush::Int
     leaf::Int
+    block::Int
     trsm_leaf::Symbol
     potrf_leaf::Symbol
     function CuTileKernels(precision::Symbol, tile::NTuple{3,Int}, flush::Int, leaf::Int,
-                           trsm_leaf::Symbol, potrf_leaf::Symbol)
+                           block::Int, trsm_leaf::Symbol, potrf_leaf::Symbol)
         precision in CUTILE_PRECISIONS ||
             throw(ArgumentError("precision must be one of $CUTILE_PRECISIONS, got :$precision"))
         all(>=(0), tile) || throw(ArgumentError("tile sizes must be non-negative, got $tile"))
         flush >= -1 || throw(ArgumentError("flush must be -1, 0 or positive, got $flush"))
         # A power of two keeps every leaf of the power-of-two recursion on a
         # multiple of `leaf`, which is what lets one launch invert them all.
-        (ispow2(leaf) && leaf <= 128) ||
-            throw(ArgumentError("leaf must be a power of two no larger than 128, got $leaf"))
+        (ispow2(leaf) && 16 <= leaf <= 128) ||
+            throw(ArgumentError("leaf must be a power of two between 16 and 128, got $leaf"))
+        (block == 0 || (ispow2(block) && block >= leaf)) || throw(ArgumentError(
+            "block must be 0 or a power of two no smaller than leaf, got $block"))
         trsm_leaf in (:substitute, :invert) ||
             throw(ArgumentError("trsm_leaf must be :substitute or :invert, got :$trsm_leaf"))
         potrf_leaf in (:tile, :vendor) ||
             throw(ArgumentError("potrf_leaf must be :tile or :vendor, got :$potrf_leaf"))
-        return new(precision, tile, flush, leaf, trsm_leaf, potrf_leaf)
+        return new(precision, tile, flush, leaf, block, trsm_leaf, potrf_leaf)
     end
 end
 
 CuTileKernels(; precision::Symbol=:native, tile::NTuple{3,Integer}=(0, 0, 0), flush::Integer=-1,
-              leaf::Integer=64, trsm_leaf::Symbol=:invert, potrf_leaf::Symbol=:tile) =
-    CuTileKernels(precision, Int.(tile), Int(flush), Int(leaf), trsm_leaf, potrf_leaf)
+              leaf::Integer=32, block::Integer=0, trsm_leaf::Symbol=:invert,
+              potrf_leaf::Symbol=:tile) =
+    CuTileKernels(precision, Int.(tile), Int(flush), Int(leaf), Int(block), trsm_leaf, potrf_leaf)
 
 """
     LevelKernels(k0, k1, ...)

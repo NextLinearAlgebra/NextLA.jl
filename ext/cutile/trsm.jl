@@ -3,25 +3,27 @@
 # A triangular solve is not a tile-parallel operation, so it is assembled the
 # way src/trsm/rectrxm.jl assembles it: split the triangle 2x2, solve one half,
 # eliminate it from the other with a GEMM, solve the rest. Here the GEMM is the
-# tile kernel of gemm.jl, in the backend's precision. The base case, a
-# triangular block of order at most `leaf`, has two implementations:
+# tile kernel of gemm.jl, in the backend's precision. The base case has two
+# implementations:
 #
-#   :substitute   one kernel substitutes through the leaf in the accumulator
-#                 type (IEEE Float32 or Float64; a substitution has no product
-#                 to hand to the tensor cores).
-#   :invert       every leaf block of the triangle is inverted once, by the
-#                 same substitution, in a single launch over all of them; a
-#                 leaf solve is then one tile product with that inverse, in
-#                 the backend's precision. This is the scheme MAGMA uses for
-#                 its GPU TRSM. The Cholesky driver keeps the inverses, so a
-#                 leaf block is inverted once per factorization.
+#   :invert       (default) the recursion stops at diagonal blocks of order
+#                 `block`. Their inverses are assembled once (leaf.jl: every
+#                 `leaf` block inverted in one launch, then two batched
+#                 launches per doubling) and a base-case solve is one launch
+#                 of tile products with the inverse. This is the scheme MAGMA
+#                 uses for its GPU TRSM, with larger blocks. The Cholesky
+#                 driver keeps the inverses, so a block is inverted once per
+#                 factorization.
+#   :substitute   the recursion goes down to `leaf`, where one kernel
+#                 substitutes through the block in the accumulator type (IEEE
+#                 Float32 or Float64; a substitution has no product to hand to
+#                 the tensor cores).
 #
 # The recursion is on the host and works on views; the right-hand side is never
-# copied. With `leaf` a power of two, the power-of-two splitting rule puts
-# every leaf on a multiple of `leaf`, so the leaves of a triangle of order n
-# are its cld(n, leaf) diagonal blocks.
+# copied. With `leaf` and `block` powers of two, the power-of-two splitting
+# rule puts every base case on a multiple of its order.
 
-# ── Substitution, shared by the leaf solve and the leaf inversion ─────────────
+# ── Substitution ──────────────────────────────────────────────────────────────
 #
 # Solve M * X = X0 in place of the tile `x` (nb rows), eliminating one unknown
 # per step:
@@ -82,88 +84,60 @@ function _trsm_leaf_kernel(B::ct.TileArray{TB,2}, T::ct.TileArray{TT,2}, ::Val{l
     return
 end
 
-# ── :invert leaf ──────────────────────────────────────────────────────────────
-#
-# Block d inverts the d-th nb × nb diagonal block of the stored triangle of T
-# into W[:, (d-1)nb+1 : d*nb], by substituting through the identity. A partial
-# last block leaves the identity in its padding, which later only ever
-# multiplies the zero padding of a right-hand side.
-function _trtri_kernel(W::ct.TileArray{TACC,2}, T::ct.TileArray{TT,2}, ::Val{lower},
-                       ::Val{unit}, nb::Int) where {TACC,TT,lower,unit}
-    d = ct.bid(1)
-    n0 = min(Int32(nb), Int32(size(T, 1)) - (d - Int32(1)) * Int32(nb))
-    rows = reshape(ct.arange(nb; dtype=Int32), (nb, 1))
-    cols = reshape(ct.arange(nb; dtype=Int32), (1, nb))
-    x = ifelse.(rows .== cols, one(TACC), zero(TACC))
-    x = _substitute(x, T, d, Val(lower), Val(false), Val(unit), TACC, nb, n0)
-    ct.store(W; index=(1, d), tile=x)
-    return
-end
-
-# X := op(Winv) * B (left) or B * op(Winv) (right) for one leaf, in place. A
-# block loads its whole nb-row (or nb-column) piece of B before it stores, and
-# blocks touch disjoint pieces, so overwriting B is safe.
-#
-# The leaf product is always done to the accuracy of the accumulator type,
-# whatever the backend's precision: as an IEEE product for :fp64 and :fp32, and
-# as a 3xTF32 product for the tensor-core modes (:tf32, :tf32x3, :fp16), the
-# right-hand side widened to Float32 first when it is stored in Float16. A leaf
-# is a 1/cld(n, leaf) share of a solve's arithmetic, so this costs little, and
-# it keeps the reduced precision where the mode's name says it is -- in the
-# GEMM updates -- instead of rounding every entry of the solution to 10 bits.
-function _trsm_apply_kernel(B::ct.TileArray{TB,2}, Winv::ct.TileArray{TACC,2}, ::Val{left},
-                            ::Val{wtrans}, ::Val{cw}, ::Val{x3}, nb::Int,
-                            tc::Int) where {TB,TACC,left,wtrans,cw,x3}
-    ct.@compiler_options occupancy=ct.ByTarget(v"12.0" => 2)
-    blk = ct.bid(1)
-    w = _load_op(Winv, Val(wtrans), Int32(1), Int32(1), nb, nb)
-    if left
-        x = convert(ct.Tile{TACC}, ct.load(B; index=(1, blk), shape=(nb, tc),
-                                           padding_mode=ct.PaddingMode.Zero))
-        r = _prod1(Val(cw), Val(cw), Val(x3), w, x, zeros(TACC, nb, tc))
-        ct.store(B; index=(1, blk), tile=convert(ct.Tile{TB}, r))
-    else
-        x = convert(ct.Tile{TACC}, ct.load(B; index=(blk, 1), shape=(tc, nb),
-                                           padding_mode=ct.PaddingMode.Zero))
-        r = _prod1(Val(cw), Val(cw), Val(x3), x, w, zeros(TACC, tc, nb))
-        ct.store(B; index=(blk, 1), tile=convert(ct.Tile{TB}, r))
-    end
-    return
-end
-
-# Invert the nb-blocks of the `lower`-or-upper stored triangle T into W.
-function _trtri_leaves!(W::CuMat, T::CuMat, lower::Bool, unit::Bool, nb::Int)
-    @cuda backend=cuTile blocks=cld(size(T, 1), nb) _trtri_kernel(
-        _ta(W), _ta(T), Val(lower), Val(unit), ct.Constant(nb))
-    return W
-end
+# The default block order: where the Cholesky recursion hands over to the
+# blocked factorization, and the order of the inverted diagonal blocks.
+_block(kb::CuTileKernels) = kb.block == 0 ? max(256, kb.leaf) : kb.block
 
 # The plan of one solve: everything the recursion needs that does not change
 # from node to node.
-struct TrsmPlan{TACC}
+struct TrsmPlan{TACC,XT}
     left::Bool
     lower::Bool          # triangle of op(A), not of the stored A
     trans::Bool
     unit::Bool
-    tensor::Bool         # leaf products on the tensor cores (3xTF32) or by FMA
-    tc::Int
+    tc::Int              # strip of right-hand sides per thread block (:substitute)
+    base::Int            # order at which the recursion stops
+    kinv::CuTileKernels  # the kernels a block inverse is multiplied with
+    X::XT                # scratch for one block of right-hand sides, or nothing
 end
 
-function _trsm_leaf!(kb::CuTileKernels, p::TrsmPlan{TACC}, T::CuMat, B::CuMat,
+# The product with a block inverse is done to the accuracy of the accumulator
+# type whatever the backend's precision -- IEEE for :fp64 and :fp32, 3xTF32
+# for the tensor-core modes on Float32 storage -- because the entries of X,
+# unlike a trailing update, are the result itself: a TF32 product here rounds
+# every entry of the solution to 11 bits. (Float16 storage rounds them to 11
+# bits anyway, and its product is the FP16 one.)
+function _inverse_kernels(kb::CuTileKernels, mode::Symbol, ::Type{TB}) where {TB}
+    p = TB === Float16 ? :fp16 : mode in (:tf32, :tf32x3, :fp16) ? :tf32x3 : :native
+    return CuTileKernels(p, (0, 0, 0), kb.flush, kb.leaf, kb.block, kb.trsm_leaf, kb.potrf_leaf)
+end
+
+# Base case. W === nothing: substitute through a leaf. Otherwise W holds the
+# inverse of this diagonal block of the lower-form triangle (leaf.jl), so the
+# multiplier is W when op(A) is lower and Wᵀ when it is upper; the product goes
+# to scratch and is copied back, since a tile product cannot overwrite its own
+# operand.
+function _trsm_base!(kb::CuTileKernels, p::TrsmPlan{TACC}, T::CuMat, B::CuMat,
                      W::Union{Nothing,CuMat}) where {TACC}
-    nb = kb.leaf
-    nrhs = p.left ? size(B, 2) : size(B, 1)
     if W === nothing
+        nrhs = p.left ? size(B, 2) : size(B, 1)
         # M = op(T) on the left, op(T)ᵀ on the right. It is Tᵀ when exactly one
         # transposition applies, and it is lower triangular -- forward
         # substitution -- when op(T) is lower on the left or upper on the right.
-        @cuda backend=cuTile blocks=cld(nrhs, p.tc) _trsm_leaf_kernel(
+        _launch(_trsm_leaf_kernel, cld(nrhs, p.tc),
             _ta(B), _ta(T), Val(p.left), Val(p.left == p.lower), Val(p.left == p.trans), Val(p.unit),
-            TACC, ct.Constant(nb), ct.Constant(p.tc))
+            TACC, ct.Constant(kb.leaf), ct.Constant(p.tc))
     else
-        @cuda backend=cuTile blocks=cld(nrhs, p.tc) _trsm_apply_kernel(
-            _ta(B), _ta(W), Val(p.left), Val(p.trans), Val(p.tensor ? :tf32 : :keep),
-            Val(p.tensor), ct.Constant(nb), ct.Constant(p.tc))
+        m = size(T, 1)
+        Wm = view(W, 1:m, 1:m)
+        X = view(p.X, 1:size(B, 1), 1:size(B, 2))
+        wt = p.lower ? 'N' : 'T'
+        if p.left
+            NextLA.gemm!(p.kinv, wt, 'N', 1, Wm, B, 0, X)
+        else
+            NextLA.gemm!(p.kinv, 'N', wt, 1, B, Wm, 0, X)
+        end
+        _copy!(B, X)
     end
     return B
 end
@@ -171,7 +145,7 @@ end
 function _trsm_rec!(kb::CuTileKernels, p::TrsmPlan, A::CuMat, B::CuMat,
                     W::Union{Nothing,CuMat})
     n = size(A, 1)
-    n <= kb.leaf && return _trsm_leaf!(kb, p, A, B, W)
+    n <= p.base && return _trsm_base!(kb, p, A, B, W)
 
     n1 = NextLA._rec_split(n)
     A11 = view(A, 1:n1, 1:n1)
@@ -213,12 +187,12 @@ end
 _inverse_type(::Type{Float64}) = Float64
 _inverse_type(::Type) = Float32
 
-# `W`: the inverses of the leaf blocks of the stored triangle of A, as
-# _trtri_leaves! writes them, when the caller already has them; `nothing` to
-# have them computed here (or not at all, for :substitute).
+# `W`: the inverses of the diagonal blocks of order `b` of the lower-form
+# triangle of A, when the caller already has them (the Cholesky driver);
+# `nothing` to have them computed here (or not at all, for :substitute).
 function _trsm!(kb::CuTileKernels, side::Char, uplo::Char, transa::Char, diag::Char,
                 alpha::Number, A::CuMat{TA}, B::CuMat{TB},
-                W::Union{Nothing,CuMat}) where {TA,TB}
+                W::Union{Nothing,CuMat}, b::Int=0) where {TA,TB}
     side in ('L', 'R') || throw(ArgumentError("side must be 'L' or 'R', got '$side'"))
     uplo in ('L', 'U') || throw(ArgumentError("uplo must be 'L' or 'U', got '$uplo'"))
     diag in ('N', 'U') || throw(ArgumentError("diag must be 'N' or 'U', got '$diag'"))
@@ -238,18 +212,35 @@ function _trsm!(kb::CuTileKernels, side::Char, uplo::Char, transa::Char, diag::C
         B .= TB.(TACC(alpha) .* TACC.(B))
     end
     trans = transa != 'N'
-    tm, tn, _ = _tile(kb, mode)
-    plan = TrsmPlan{TACC}(left, (uplo == 'L') != trans, trans, diag == 'U',
-                          mode in (:tf32, :tf32x3, :fp16), left ? tn : tm)
-    if W === nothing && kb.trsm_leaf === :invert
-        nb = kb.leaf
-        Wown = CUDA.CuArray{TW}(undef, nb, cld(n, nb) * nb)
-        _trtri_leaves!(Wown, A, uplo == 'L', diag == 'U', nb)
-        _trsm_rec!(kb, plan, A, B, Wown)
-        CUDA.unsafe_free!(Wown)
-    else
-        _trsm_rec!(kb, plan, A, B, W)
+    tm, tn, _ = _tile(kb, mode, size(B, 1), size(B, 2))
+    nb = kb.leaf
+    lower = (uplo == 'L') != trans
+    unit = diag == 'U'
+    if W === nothing && kb.trsm_leaf !== :invert
+        plan = TrsmPlan{TACC,Nothing}(left, lower, trans, unit, left ? tn : tm, nb, kb, nothing)
+        return _trsm_rec!(kb, plan, A, B, nothing)
     end
+    Wown = nothing
+    if W === nothing
+        # No larger than the matrix needs: the smallest nb * 2^l that covers it.
+        b = min(_block(kb), nb * nextpow(2, cld(n, nb)))
+        ncol = cld(n, b) * b
+        Wown = CUDA.zeros(TW, b, ncol)
+        _launch(_trtri_leaf_kernel, cld(n, nb), _ta_plain(Wown), _ta_plain(A), Val(uplo == 'U'), Val(unit),
+                ct.Constant(nb), ct.Constant(b ÷ nb))
+        if b > nb
+            S = CUDA.zeros(TW, b, ncol)
+            _trtri_blocks!(Wown, S, A, uplo == 'U', nb, b)
+            CUDA.unsafe_free!(S)
+        end
+    end
+    # One block of right-hand sides: b rows of B on the left, b columns on the right.
+    X = left ? CUDA.CuArray{TB}(undef, min(b, n), size(B, 2)) :
+               CUDA.CuArray{TB}(undef, size(B, 1), min(b, n))
+    plan = TrsmPlan{TACC,typeof(X)}(left, lower, trans, unit, 0, b, _inverse_kernels(kb, mode, TB), X)
+    _trsm_rec!(kb, plan, A, B, Wown === nothing ? W : Wown)
+    CUDA.unsafe_free!(X)
+    Wown === nothing || CUDA.unsafe_free!(Wown)
     return B
 end
 

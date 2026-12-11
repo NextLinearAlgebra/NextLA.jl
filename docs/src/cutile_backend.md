@@ -81,16 +81,29 @@ is not the same thing as `:tf32`, which performs the single product
 like IEEE arithmetic, and its error grows with the length of the sum. So every
 `flush` tiles along the contracted dimension the tensor-core partial sum is
 added into an IEEE `Float32` running sum and restarted. `flush = 1` (the
-default) is both the most accurate and the fastest setting measured; `flush = 0`
-keeps one tensor-core accumulator for the whole sum.
+default) removed the growth in every case measured at no measurable cost in
+time; `flush = 0` keeps one tensor-core accumulator for the whole sum.
 
-**Triangular solves and leaves.** TRSM recurses down to `leaf × leaf` diagonal
-blocks (64 by default). With `trsm_leaf = :invert` (default) those blocks are
-inverted, each in one thread block, and applied with a tile product; with
-`trsm_leaf = :substitute` they are solved by substitution. The Cholesky leaf is
-an unblocked factorization of one tile. These leaf operations are always
-carried out to `Float32` accuracy (`Float64` for `:fp64`) whatever the mode: the
-mode governs the GEMM and SYRK updates, where the time goes.
+**Triangular solves.** TRSM recurses, with GEMM updates in the backend's
+precision, down to diagonal blocks of order `block` (256 by default). With
+`trsm_leaf = :invert` (default) the inverses of those blocks are built once:
+every `leaf × leaf` diagonal tile (32 by default) is inverted in registers by
+one thread block, all of them in one launch, and the tile inverses are merged
+into block inverses by doubling, two launches per doubling for the whole
+matrix. A base-case solve is then a product with a block inverse. With
+`trsm_leaf = :substitute` the recursion goes down to `leaf` and substitutes.
+
+**Cholesky.** `potrf_recursive!` recurses down to order `block`; a block is
+factored by a blocked left-looking algorithm, `leaf` columns per step and two
+launches per step: one thread block factors the diagonal tile and inverts its
+factor, then one thread block per tile below it applies the pending updates
+and multiplies by that inverse. The tile inverses are kept and reused by the
+panel solves of the recursion, so nothing is inverted twice.
+
+Factoring and inverting a tile, and multiplying by an inverse, are always
+carried out to `Float32` accuracy (`Float64` for `:fp64`) whatever the mode
+(IEEE in registers; 3×TF32 for products with block inverses in the tensor-core
+modes): the mode governs the GEMM and SYRK updates, where the time goes.
 
 ## Options
 
@@ -98,7 +111,8 @@ mode governs the GEMM and SYRK updates, where the time goes.
 CuTileKernels(; precision = :native,
                 tile = (0, 0, 0),      # (tm, tn, tk); zeros pick the tuned default of the mode
                 flush = -1,            # tk-tiles per tensor-core partial sum; -1 = default (1)
-                leaf = 64,             # power of two, at most 128
+                leaf = 32,             # power of two, 16 to 128
+                block = 0,             # power of two >= leaf; 0 = default (256)
                 trsm_leaf = :invert,   # or :substitute
                 potrf_leaf = :tile)    # or :vendor: cuSOLVER below `block_size`
 ```
@@ -126,9 +140,11 @@ the end, so there is no host round trip inside the factorization.
 
 ## Notes on performance
 
-The tile sizes are fixed per mode and were tuned on one GPU (RTX 5090); cuTile
-has no autotuner, and the measured spread between the best and worst tile of a
-mode is large. The first call of each kernel for a new combination of mode,
+The tile sizes depend on the mode and on the size of the output, and were
+tuned on one GPU (RTX 5090), as were `leaf` and `block`; cuTile has no
+autotuner, and the measured spread between the best and worst tile of a mode is
+large. Compiled kernel objects are cached by the backend, which brings the host
+cost of a launch to about 6 µs. The first call of each kernel for a new combination of mode,
 tile and array layout compiles it (Julia inference, Tile IR generation and
 NVIDIA's `tileiras`), which takes from a fraction of a second to several
 seconds; compiled kernels are cached in the session and, as CUBIN files, on

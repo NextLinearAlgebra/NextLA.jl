@@ -6,11 +6,14 @@
     @test DefaultKernels() isa AbstractKernelBackend
     @test PortableKernels() isa AbstractKernelBackend
     kb = CuTileKernels()
-    @test kb.precision === :native && kb.leaf == 64 && kb.trsm_leaf === :invert
+    @test kb.precision === :native && kb.leaf == 32 && kb.block == 0 && kb.trsm_leaf === :invert
     @test CuTileKernels(precision=:tf32x3, tile=(64, 64, 32), flush=2, leaf=32).tile == (64, 64, 32)
     @test_throws ArgumentError CuTileKernels(precision=:fp8)
     @test_throws ArgumentError CuTileKernels(leaf=48)          # not a power of two
     @test_throws ArgumentError CuTileKernels(leaf=256)
+    @test CuTileKernels(leaf=64, block=512).block == 512
+    @test_throws ArgumentError CuTileKernels(block=48)         # not a power of two
+    @test_throws ArgumentError CuTileKernels(leaf=64, block=32) # smaller than the leaf
     @test_throws ArgumentError CuTileKernels(flush=-2)
     @test_throws ArgumentError CuTileKernels(trsm_leaf=:lu)
     @test_throws ArgumentError CuTileKernels(potrf_leaf=:cpu)

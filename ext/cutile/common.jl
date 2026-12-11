@@ -82,18 +82,18 @@ end
     return ct.TileArray{T,2,Int32,spec}
 end
 
-function _ta(A::CuMat{T}) where {T}
+function _ta(A::CuMat{T}, may_align::Bool=true) where {T}
     m, n = size(A)
     s1, s2 = strides(A)
     # Rare layouts (a singleton dimension, a strided first dimension, 64-bit
     # extents) take the general conversion.
     if m <= 1 || n <= 1 || s1 != 1 || (m - 1) + (n - 1) * s2 > typemax(Int32)
-        return _ta_general(A)
+        return _ta_general(A, may_align)
     end
     p = reinterpret(Ptr{T}, pointer(A))
     sz = (Int32(m), Int32(n))
     st = (Int32(1), Int32(s2))
-    aligned = (UInt(p) & 0x0f == 0) & (m & 15 == 0) & (n & 15 == 0)
+    aligned = may_align & (UInt(p) & 0x0f == 0) & (m & 15 == 0) & (n & 15 == 0)
     ld16 = (s2 * sizeof(T)) & 15 == 0
     if aligned
         return ld16 ? _tilearray_type(T, Val(true), Val(true))(p, sz, st) :
@@ -104,13 +104,52 @@ function _ta(A::CuMat{T}) where {T}
     end
 end
 
-function _ta_general(A::CuMat{T}) where {T}
+# One layout for everything dense and column-major: no alignment, no
+# divisibility. For the kernels that are expensive to compile and gain nothing
+# from knowing more (the in-register factorizations of leaf.jl), so that each
+# is compiled once per element type instead of once per layout class.
+function _ta_plain(A::CuMat{T}) where {T}
+    m, n = size(A)
+    s1, s2 = strides(A)
+    if m <= 1 || n <= 1 || s1 != 1 || (m - 1) + (n - 1) * s2 > typemax(Int32)
+        return _ta_general(A, false)
+    end
+    return _tilearray_type(T, Val(false), Val(false))(
+        reinterpret(Ptr{T}, pointer(A)), (Int32(m), Int32(n)), (Int32(1), Int32(s2)))
+end
+
+function _ta_general(A::CuMat{T}, may_align::Bool=true) where {T}
     ta = ct.TileArray(A)
     s = ct.array_spec(ta)
-    aligned = s.alignment >= 16 && all(>=(16), s.shape_div_by)
+    aligned = may_align && s.alignment >= 16 && all(>=(16), s.shape_div_by)
     spec = ct.ArraySpec{2}(aligned ? 16 : sizeof(T), s.contiguous, s.stride_div_by,
                            aligned ? (16, 16) : (0, 0), s.may_alias_internally, s.singleton)
     return ct.TileArray{T,2,ct.indextype(ta),spec}(ta.ptr, ta.sizes, ta.strides)
+end
+
+# ── Launching ─────────────────────────────────────────────────────────────────
+#
+# `@cuda backend=cuTile` looks the compiled kernel up on every launch, which
+# was measured at 7 of the 12 us a launch costs on the host. A factorization
+# is thousands of launches of a dozen kernels, so the kernel objects are kept
+# here, keyed by context and signature, and called directly.
+const _KERNELS = Dict{Tuple{CUDA.CuContext,DataType},Any}()
+const _KERNELS_LOCK = ReentrantLock()
+
+@inline function _launch(f::F, blocks, args::Vararg{Any,N}) where {F,N}
+    cargs = map(ct.cuTileconvert, args)
+    key = (CUDA.context(), Tuple{F,map(Core.Typeof, cargs)...})
+    kernel = lock(_KERNELS_LOCK) do
+        get(_KERNELS, key, nothing)
+    end
+    if kernel === nothing
+        kernel = @cuda backend=cuTile launch=false f(args...)
+        lock(_KERNELS_LOCK) do
+            _KERNELS[key] = kernel
+        end
+    end
+    kernel(cargs...; blocks=blocks)
+    return nothing
 end
 
 # ── Tile sizes ────────────────────────────────────────────────────────────────
@@ -138,8 +177,47 @@ function _default_tile(mode::Symbol)
     throw(ArgumentError("unknown CuTileKernels precision :$mode"))
 end
 
-function _tile(kb::CuTileKernels, mode::Symbol)
-    d = _default_tile(mode)
+# Those tiles suit large products. A factorization is mostly small ones, and
+# there a large tile leaves the GPU idle: a 128 × 128 output is two thread
+# blocks of (64, 128). The sweep over operand sizes (tune_tiles_sizes.jl, same
+# GPU) gives, by the area m * n of the output:
+#
+#   :tf32              up to 256²: (32, 32, 32), 12-13 us against 17-20;
+#                      up to 512²: (64, 32, 32), 17 us against 26
+#   :fp16              up to 512²: (32, 32, 16) (see below)
+#   :tf32x3            (32, 32, 32) at every size measured (80 us against 86
+#                      at 1024³, 507 against 523 at 2048³)
+#   :fp32, :fp64       up to 256²: (16, 16, 8), 15-23 us against 27-41 (:fp32);
+#   :fp32              up to 512²: (32, 64, 8), 54 us against 70
+#
+# Above 512² the defaults were the fastest or within 5% of it for every shape
+# measured, thin and wide ones included.
+function _sized_tile(mode::Symbol, m::Int, n::Int)
+    area = m * n
+    if mode === :tf32x3
+        return area <= 2048 * 2048 ? (32, 32, 32) : (64, 64, 32)
+    elseif mode === :fp16
+        # Not (32, 32, 32): with that tile, Float32 storage, a transposed second
+        # operand and more than one tk-tile, the kernel tileiras 13.5.37
+        # produces returns wrong products (relative error 0.2 to 0.9). The
+        # same source is correct for every other tile and mode tested, so the
+        # shape is avoided rather than explained.
+        area <= 512 * 512 && return (32, 32, 16)
+    elseif mode === :tf32
+        area <= 256 * 256 && return (32, 32, 32)
+        area <= 512 * 512 && return (64, 32, 32)
+    elseif mode === :fp32
+        area <= 256 * 256 && return (16, 16, 8)
+        area <= 512 * 512 && return (32, 64, 8)
+    elseif mode === :fp64
+        area <= 256 * 256 && return (16, 16, 8)
+    end
+    return _default_tile(mode)
+end
+
+# The tile of an m × n output; an entry of `kb.tile` that is not 0 overrides it.
+function _tile(kb::CuTileKernels, mode::Symbol, m::Int, n::Int)
+    d = _sized_tile(mode, m, n)
     return ntuple(i -> kb.tile[i] == 0 ? d[i] : kb.tile[i], 3)
 end
 
@@ -288,3 +366,18 @@ function _scale!(C, beta)
 end
 _scale!(C::AbstractMatrix{Float64}, beta) =
     iszero(beta) ? fill!(C, 0.0) : (isone(beta) ? C : (C .*= Float64(beta)))
+
+# dst := src, tile by tile, for views that a memcpy cannot take.
+function _copy_kernel(dst::ct.TileArray{T,2}, src::ct.TileArray{T,2}, tm::Int, tn::Int) where {T}
+    i, j = ct.bid(1), ct.bid(2)
+    ct.store(dst; index=(i, j),
+             tile=ct.load(src; index=(i, j), shape=(tm, tn), padding_mode=ct.PaddingMode.Zero))
+    return
+end
+
+function _copy!(dst::CuMat{T}, src::CuMat{T}) where {T}
+    m, n = size(dst)
+    _launch(_copy_kernel, (cld(m, 128), cld(n, 128)), _ta(dst), _ta(src), ct.Constant(128),
+            ct.Constant(128))
+    return dst
+end

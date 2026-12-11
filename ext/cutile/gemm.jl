@@ -31,8 +31,8 @@ function NextLA.gemm!(kb::CuTileKernels, transA::Char, transB::Char, alpha::Numb
     mode, ca, cb, TACC = _resolve(kb.precision, TA, TB, TC)
     (m == 0 || n == 0) && return C
     (k == 0 || iszero(alpha)) && return _scale!(C, beta)
-    tm, tn, tk = _tile(kb, mode)
-    @cuda backend=cuTile blocks=(cld(m, tm), cld(n, tn)) _gemm_kernel(
+    tm, tn, tk = _tile(kb, mode, m, n)
+    _launch(_gemm_kernel, (cld(m, tm), cld(n, tn)),
         _ta(C), _ta(A), _ta(B), TACC(alpha), TACC(beta), Val(transA != 'N'), Val(transB != 'N'),
         Val(ca), Val(cb), Val(mode === :tf32x3), Val(iszero(beta)), TACC,
         ct.Constant(tm), ct.Constant(tn), ct.Constant(tk), ct.Constant(_flush(kb, mode)))

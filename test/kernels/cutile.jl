@@ -108,6 +108,20 @@ Base.invokelatest() do
         end
     end
 
+    # The tiles the backend picks by size, on every transposition and with a
+    # contracted dimension that is and is not a multiple of the tile: a tile
+    # shape that the Tile IR compiler gets wrong shows up here.
+    @testset "cuTile GEMM default tiles $T :$p $tA$tB $m×$n k=$k" for (T, modes) in ((Float32, f32modes), (Float16, ((:fp16, 2e-3),)), (Float64, ((:fp64, 1e-13),))),
+            (p, tol) in modes, (tA, tB) in (('N', 'N'), ('N', 'T'), ('T', 'N'), ('T', 'T')),
+            (m, n, k) in ((40, 40, 300), (200, 180, 100), (400, 500, 64), (600, 600, 70))
+        A = CuArray(T.(rand(Float32, tA == 'N' ? (m, k) : (k, m)) .- 0.5f0))
+        B = CuArray(T.(rand(Float32, tB == 'N' ? (k, n) : (n, k)) .- 0.5f0))
+        C = CuArray(zeros(T === Float64 ? Float64 : Float32, m, n))
+        gemm!(CuTileKernels(precision=p), tA, tB, 1, A, B, 0, C)
+        R = (tA == 'N' ? f64(A) : f64(A)') * (tB == 'N' ? f64(B) : f64(B)')
+        @test norm(f64(C) - R) / norm(R) < tol
+    end
+
     @testset "cuTile SYRK" begin
         @testset "$T :$p $uplo$trans n=$n k=$k" for (T, modes) in ((Float32, f32modes), (Float64, ((:fp64, 1e-13),))),
                 (p, tol) in modes, uplo in ('L', 'U'), trans in ('N', 'T'), (n, k) in ((128, 64), (150, 97), (40, 300), (1, 3))
@@ -213,7 +227,11 @@ Base.invokelatest() do
 
         @testset "options: $name" for (name, kb, bs) in (
                 ("substitution leaf", CuTileKernels(precision=:fp32, trsm_leaf=:substitute), 4096),
-                ("leaf = 32", CuTileKernels(precision=:fp32, leaf=32), 4096),
+                ("leaf = 16", CuTileKernels(precision=:fp32, leaf=16), 4096),
+                ("leaf = 64", CuTileKernels(precision=:fp32, leaf=64), 4096),
+                ("block = leaf", CuTileKernels(precision=:fp32, block=32), 4096),
+                ("block = 1024", CuTileKernels(precision=:tf32x3, block=1024), 4096),
+                ("block size not a power of two", CuTileKernels(precision=:fp32), 100),
                 ("leaf = 128", CuTileKernels(precision=:fp32, leaf=128), 4096),
                 ("block size below the leaf", CuTileKernels(precision=:fp32), 24),
                 ("vendor leaf", CuTileKernels(precision=:fp32, potrf_leaf=:vendor), 128),

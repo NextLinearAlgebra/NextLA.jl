@@ -20,6 +20,7 @@ using LinearAlgebra
 include("cutile/common.jl")
 include("cutile/gemm.jl")
 include("cutile/syrk.jl")
+include("cutile/leaf.jl")
 include("cutile/trsm.jl")
 include("cutile/potrf.jl")
 
