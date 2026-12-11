@@ -215,9 +215,57 @@ function _sized_tile(mode::Symbol, m::Int, n::Int)
     return _default_tile(mode)
 end
 
+# Hopper (sm_90) has its own table. The same sweeps on an H100 NVL (tileiras
+# 13.5.37; TICL nextla_cutile/results/raw_h100/tune_tiles*.csv) found the RTX
+# 5090 shapes far from best for large products there:
+#
+#   :tf32    (64, 256, 128)  166 TFLOPS against 92 for (64, 128, 32), 4096³
+#   :tf32x3  (64, 128,  32)   47 TFLOPS against 21 for (64,  64, 32)
+#   :fp16    (64, 128, 128)  297 TFLOPS against 207 for (64, 128, 64)
+#   :fp64    (64,  64,  32)   21 TFLOPS against 14 for (32,  32, 32)
+#
+# and, by output area, (64, 128, 64) for :tf32 and :fp16 and (64, 128, 32) for
+# :tf32x3 from 1024² to 2048². Small products keep the RTX 5090 shapes, which
+# were also the fastest of those swept on the H100 (and :fp16 keeps the
+# (32, 32, 16) workaround). :fp32 is unchanged: its default was not in the
+# H100 large-size sweep.
+function _sized_tile_sm90(mode::Symbol, m::Int, n::Int)
+    area = m * n
+    if mode === :tf32
+        area <= 256 * 256 && return (32, 32, 32)
+        area <= 512 * 512 && return (64, 32, 32)
+        area <= 2048 * 2048 && return (64, 128, 64)
+        return (64, 256, 128)
+    elseif mode === :tf32x3
+        area <= 256 * 256 && return (32, 32, 32)
+        area <= 512 * 512 && return (64, 32, 32)
+        return (64, 128, 32)
+    elseif mode === :fp16
+        area <= 512 * 512 && return (32, 32, 16)
+        area <= 2048 * 2048 && return (64, 128, 64)
+        return (64, 128, 128)
+    elseif mode === :fp64
+        area <= 256 * 256 && return (16, 16, 8)
+        area <= 512 * 512 && return (64, 32, 8)
+        return (64, 64, 32)
+    end
+    return _sized_tile(mode, m, n)
+end
+
+# Whether the current device is Hopper, cached per device: _tile runs on every
+# launch.
+const _IS_SM90 = Dict{CUDA.CuDevice,Bool}()
+function _is_sm90()
+    dev = CUDA.device()
+    return get!(_IS_SM90, dev) do
+        cap = CUDA.capability(dev)
+        cap.major == 9
+    end
+end
+
 # The tile of an m × n output; an entry of `kb.tile` that is not 0 overrides it.
 function _tile(kb::CuTileKernels, mode::Symbol, m::Int, n::Int)
-    d = _sized_tile(mode, m, n)
+    d = _is_sm90() ? _sized_tile_sm90(mode, m, n) : _sized_tile(mode, m, n)
     return ntuple(i -> kb.tile[i] == 0 ? d[i] : kb.tile[i], 3)
 end
 
