@@ -1,5 +1,5 @@
 using CUDA
-using .RecursiveSparseCholesky: factor_tile!, solve_tile!, update_tile!,
+import .RecursiveSparseCholesky: factor_tile!, solve_tile!, update_tile!,
                                 update_diagonal!, factor_work!
 
 CUDA.functional() || error("CUDA is unavailable in this allocation")
