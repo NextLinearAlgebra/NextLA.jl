@@ -2,6 +2,17 @@ using LinearAlgebra, SparseArrays, Random, Statistics, Printf
 
 include("cholesky_tree_subdiv_sparse_tests.jl")
 
+const BENCH_BACKEND = get(ENV, "BENCH_BACKEND", "cpu")
+prepare_factor(A) = A
+run_factor(A, plan, skip_empty) = cholesky_recursive_sparse(A, plan; skip_empty)
+host_factor(L) = L
+
+if BENCH_BACKEND == "gpu"
+    include("cholesky_tree_subdiv_sparse_cuda.jl")
+elseif BENCH_BACKEND != "cpu"
+    error("BENCH_BACKEND must be cpu or gpu")
+end
+
 function shifted_grid(side)
     T = spdiagm(-1 => fill(-1.0, side-1), 0 => fill(2.5, side),
                 1 => fill(-1.0, side-1))
@@ -11,8 +22,9 @@ end
 
 function measure_factor(A, plan, skip_empty, probes, truth, rhs)
     GC.gc()
-    measurement = @timed cholesky_recursive_sparse(A, plan; skip_empty)
-    L = measurement.value.L
+    work = prepare_factor(A)
+    measurement = @timed run_factor(work, plan, skip_empty)
+    L = host_factor(measurement.value.L)
     action_error = norm(L * (L' * probes) - A * probes) / norm(A * probes)
     x = L' \ (L \ rhs)
     solve_residual = norm(A * x - rhs) / norm(rhs)
@@ -72,7 +84,7 @@ function main()
     all(>(0), (threads, repeats, widths..., sides...)) ||
         throw(ArgumentError("Benchmark threads, repeats, tile widths, and grid sides must be positive"))
     BLAS.set_num_threads(threads)
-    println("Julia $VERSION | ", Sys.CPU_NAME, " | BLAS threads: ", BLAS.get_num_threads(),
+    println("Backend: $BENCH_BACKEND | Julia $VERSION | ", Sys.CPU_NAME, " | BLAS threads: ", BLAS.get_num_threads(),
             " | ", BLAS.get_config(), " | Slurm job: ", get(ENV, "SLURM_JOB_ID", "none"))
     output = get(ENV, "BENCH_CSV", "sparse-cholesky-bench.csv")
     open(output, "w") do io
