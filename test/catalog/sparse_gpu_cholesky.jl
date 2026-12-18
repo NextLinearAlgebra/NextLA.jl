@@ -9,6 +9,12 @@ using .RecursiveSparseCholesky
 include(joinpath(@__DIR__, "..", "cholesky_tree_subdiv_sparse_cuda.jl"))
 
 const COLUMNS = split("matrix,n,input_nnz,matrix_sha256,ordering,ordering_study_s,apply_permutation_s,device,status,detail,method,tile_width,empty_tile_fraction,setup_s,setup_repetition_s,median_s,repetition_s,potrf,trsm,gemm,syrk,factor_residual,forward_error,solve_residual,backward_error", ',')
+const BASELINES = split(get(ENV, "BENCH_BASELINES", ""), ','; keepempty=false)
+const BASELINES_ONLY = get(ENV, "BENCH_BASELINES_ONLY", "0") == "1"
+const STILES_CORES = parse(Int, get(ENV, "STILES_CORES", "1"))
+if "stiles" in BASELINES
+    import sTiles
+end
 
 function accuracy(A, work, inputs)
     factor = tril!(work)
@@ -73,12 +79,59 @@ function record_method(A, clean, work, inputs, repeats, output, base, method,
     return get(row, "median_s", NaN)
 end
 
+function record_stiles(A, inputs, base, output, repeats)
+    row = merge(base, Dict{String,Any}("method" => "stiles_cpu",
+        "device" => "CPU $(Sys.CPU_NAME), $STILES_CORES cores"))
+    try
+        analysis = Float64[]
+        factor = Float64[]
+        for repeat in 0:repeats
+            F = nothing
+            try
+                setup = @elapsed F = sTiles.analyze(A; cores=STILES_CORES, inverse=false)
+                numeric = @elapsed sTiles.factorize!(F)
+                if repeat > 0
+                    push!(analysis, setup)
+                    push!(factor, numeric)
+                end
+                if repeat == repeats
+                    solution = hcat((F \ inputs.rhs[:, j] for j in axes(inputs.rhs, 2))...)
+                    merge!(row, solution_metrics(A, solution, inputs))
+                    row["solve_residual"] <= 1e-8 && isfinite(row["forward_error"]) ||
+                        error("sTiles solve failed the accuracy check")
+                end
+            finally
+                F === nothing || close(F)
+            end
+        end
+        row["status"] = "OK"
+        row["setup_s"], row["setup_repetition_s"] = median(analysis), join(analysis, ';')
+        row["median_s"], row["repetition_s"] = median(factor), join(factor, ';')
+    catch err
+        err isa InterruptException && rethrow()
+        row["status"], row["detail"] = "FAILED", sprint(showerror, err)
+    end
+    CatalogSweep.append_row(output, row; columns=COLUMNS)
+    println(base["matrix"], "/", base["ordering"], " stiles_cpu ", row["status"],
+            " median_s=", get(row, "median_s", ""), " ", get(row, "detail", ""))
+    flush(stdout)
+    return row["status"] == "OK"
+end
+
 function benchmark_matrix(A, inputs, base, output, widths, repeats)
-    clean = prepare_factor(A)
-    work = similar(clean)
+    completed = "stiles" in BASELINES && record_stiles(A, inputs, base, output, repeats)
+    if !BASELINES_ONLY || "cusolver" in BASELINES
+        clean = prepare_factor(A)
+        work = similar(clean)
+    end
+    if "cusolver" in BASELINES
+        seconds = record_method(A, clean, work, inputs, repeats, output, base, "cusolver_f64",
+            () -> (CUDA.CUSOLVER.potrf!('L', work); nothing))
+        completed |= isfinite(seconds)
+    end
+    BASELINES_ONLY && return completed
     existing = record_method(A, clean, work, inputs, repeats, output, base, "existing",
         () -> (CatalogSolver.potrf_recursive!(work, 4096); nothing))
-    completed = false
     for width in widths
         plan = analyze_sparse_cholesky(A; tile_width=width)
         setup = [@elapsed(analyze_sparse_cholesky(A; tile_width=width)) for _ in 1:repeats]
@@ -155,6 +208,13 @@ function main()
     repeats = parse(Int, get(ENV, "BENCH_REPEATS", "3"))
     max_n = parse(Int, get(ENV, "BENCH_MAX_N", "20000"))
     all(>(0), (widths..., repeats, max_n)) || error("Expected positive benchmark settings")
+    all(method -> method in ("cusolver", "stiles"), BASELINES) ||
+        error("BENCH_BASELINES accepts cusolver and stiles")
+    BASELINES_ONLY && isempty(BASELINES) && error("BENCH_BASELINES_ONLY requires BENCH_BASELINES")
+    if "stiles" in BASELINES
+        STILES_CORES > 0 || error("STILES_CORES must be positive")
+        BLAS.set_num_threads(1)
+    end
     catalog = vcat(CatalogSweep.read_csv(joinpath(@__DIR__, "matrices.csv")),
                    CatalogSweep.read_csv(joinpath(@__DIR__, "legacy-matrices.csv")))
     selected = split(get(ENV, "REAL_MATRICES", "bodyy5,inla_graph_8rtKSK,inla_graph_sem_n2000,bcsstk15,nd3k,inla_graph_animal1"), ',')
@@ -202,7 +262,7 @@ function main()
         end
     end
     println("Results saved to ", output)
-    completed || error("No matrix completed all three GPU methods. See the CSV for case statuses.")
+    completed || error("No requested comparison completed. See the CSV for case statuses.")
 end
 
 main()
