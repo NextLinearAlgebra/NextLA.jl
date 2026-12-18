@@ -26,6 +26,10 @@ function run_case(name, n, path, order, out)
         TOML.print(io, Dict("matrix"=>name, "ordering"=>order, "matrix_sha256"=>digest,
                             "permutation"=>p, "ordering_seconds"=>ordering_seconds))
     end
+    if get(ENV, "ORDERING_PLAN_ONLY", "0") == "1"
+        println("Permutation saved for $name / $order")
+        return
+    end
     println("Permutation ready for $name / $order; starting symbolic reach")
     flush(stdout)
     upper = order == "natural" ? A : A[p, p]

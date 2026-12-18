@@ -99,7 +99,7 @@ function benchmark_matrix(A, inputs, base, output, widths, repeats)
     return completed
 end
 
-function benchmark_orders(A, base, output, widths, repeats, orders, plan_dir)
+function benchmark_orders(A, input_path, base, output, widths, repeats, orders, plan_dir)
     inputs = accuracy_inputs(A, Dict("seed" => 42, "probes" => 4, "nrhs" => 2))
     name = base["matrix"]
     completed = false
@@ -113,6 +113,12 @@ function benchmark_orders(A, base, output, widths, repeats, orders, plan_dir)
                 continue
             end
             path = joinpath(plan_dir, "cases", name, order, "plan.toml")
+            if !isfile(path) && get(ENV, "BENCH_BUILD_PLANS", "0") == "1"
+                ordering_dir = joinpath(CatalogSweep.ROOT, "test", "ordering")
+                generator = joinpath(ordering_dir, "symbolic_case.jl")
+                command = `$(Base.julia_cmd()) --startup-file=no --project=$ordering_dir $generator $name $(size(A, 1)) $input_path $order $(dirname(path))`
+                run(addenv(command, "ORDERING_PLAN_ONLY" => "1"))
+            end
             if !isfile(path)
                 row["status"], row["detail"] = "MISSING_PLAN", path
                 CatalogSweep.append_row(output, row; columns=COLUMNS)
@@ -183,7 +189,7 @@ function main()
             A = load_input(paths[index], n)
             base["input_nnz"] = nnz(A)
             base["matrix_sha256"] = CatalogSweep.file_hash(paths[index])
-            completed |= benchmark_orders(A, base, output, widths, repeats, orders, plan_dir)
+            completed |= benchmark_orders(A, paths[index], base, output, widths, repeats, orders, plan_dir)
         catch err
             err isa InterruptException && rethrow()
             base["status"] = "FAILED"
