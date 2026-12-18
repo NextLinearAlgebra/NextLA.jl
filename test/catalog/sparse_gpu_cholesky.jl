@@ -1,4 +1,4 @@
-using CUDA, LinearAlgebra, SparseArrays, Statistics
+using CUDA, LinearAlgebra, SparseArrays, Statistics, TOML
 
 include("common.jl")
 include("matrix_io.jl")
@@ -8,7 +8,7 @@ include(joinpath(@__DIR__, "..", "..", "src", "cholesky_tree_subdiv_sparse.jl"))
 using .RecursiveSparseCholesky
 include(joinpath(@__DIR__, "..", "cholesky_tree_subdiv_sparse_cuda.jl"))
 
-const COLUMNS = split("matrix,n,input_nnz,device,status,detail,method,tile_width,empty_tile_fraction,setup_s,setup_repetition_s,median_s,repetition_s,potrf,trsm,gemm,syrk,factor_residual,forward_error,solve_residual,backward_error", ',')
+const COLUMNS = split("matrix,n,input_nnz,matrix_sha256,ordering,ordering_study_s,apply_permutation_s,device,status,detail,method,tile_width,empty_tile_fraction,setup_s,setup_repetition_s,median_s,repetition_s,potrf,trsm,gemm,syrk,factor_residual,forward_error,solve_residual,backward_error", ',')
 
 function accuracy(A, work, inputs)
     factor = tril!(work)
@@ -67,14 +67,13 @@ function record_method(A, clean, work, inputs, repeats, output, base, method,
         row["detail"] = sprint(showerror, err)
     end
     CatalogSweep.append_row(output, row; columns=COLUMNS)
-    println(base["matrix"], " ", method, " ", tile_width, " ", row["status"],
+    println(base["matrix"], "/", base["ordering"], " ", method, " ", tile_width, " ", row["status"],
             " median_s=", get(row, "median_s", ""), " ", get(row, "detail", ""))
     flush(stdout)
     return get(row, "median_s", NaN)
 end
 
-function benchmark_matrix(A, base, output, widths, repeats)
-    inputs = accuracy_inputs(A, Dict("seed" => 42, "probes" => 4, "nrhs" => 2))
+function benchmark_matrix(A, inputs, base, output, widths, repeats)
     clean = prepare_factor(A)
     work = similar(clean)
     existing = record_method(A, clean, work, inputs, repeats, output, base, "existing",
@@ -91,10 +90,54 @@ function benchmark_matrix(A, base, output, widths, repeats)
             () -> factor_work!(work, plan, true).kernels; tile_width=width,
             plan_seconds=setup, empty_fraction=empty)
         completed |= all(isfinite, (existing, all_tiles, skip))
-        println(base["matrix"], " tile=", width, " empty=", round(100 * empty; digits=1),
+        println(base["matrix"], "/", base["ordering"], " tile=", width, " empty=", round(100 * empty; digits=1),
             "% | speedup from skipping=", round(all_tiles / skip; digits=2),
+            "x | factor-only vs existing=", round(existing / skip; digits=2),
             "x | vs existing incl. setup=", round(existing / (skip + median(setup)); digits=2), "x")
         flush(stdout)
+    end
+    return completed
+end
+
+function benchmark_orders(A, base, output, widths, repeats, orders, plan_dir)
+    inputs = accuracy_inputs(A, Dict("seed" => 42, "probes" => 4, "nrhs" => 2))
+    name = base["matrix"]
+    completed = false
+    for order in orders
+        row = merge(base, Dict{String,Any}("ordering" => order))
+        try
+            if order == "natural"
+                row["ordering_study_s"] = 0.0
+                row["apply_permutation_s"] = 0.0
+                completed |= benchmark_matrix(A, inputs, row, output, widths, repeats)
+                continue
+            end
+            path = joinpath(plan_dir, "cases", name, order, "plan.toml")
+            if !isfile(path)
+                row["status"], row["detail"] = "MISSING_PLAN", path
+                CatalogSweep.append_row(output, row; columns=COLUMNS)
+                println(name, "/", order, " MISSING_PLAN ", path)
+                continue
+            end
+            plan = TOML.parsefile(path)
+            plan["matrix"] == name && plan["ordering"] == order || error("Permutation metadata mismatch")
+            plan["matrix_sha256"] == base["matrix_sha256"] || error("Permutation input hash mismatch")
+            p = Int.(plan["permutation"])
+            length(p) == size(A, 1) && isperm(p) || error("Invalid permutation")
+            row["ordering_study_s"] = get(plan, "ordering_seconds", "")
+            row["apply_permutation_s"] = @elapsed reordered = A[p, p]
+            reordered_inputs = (omega=inputs.omega[p, :], aomega=inputs.aomega[p, :],
+                truth=inputs.truth[p, :], rhs=inputs.rhs[p, :], anorm=inputs.anorm)
+            completed |= benchmark_matrix(reordered, reordered_inputs, row, output, widths, repeats)
+        catch err
+            err isa InterruptException && rethrow()
+            row["status"], row["detail"] = "FAILED", sprint(showerror, err)
+            CatalogSweep.append_row(output, row; columns=COLUMNS)
+            println(name, "/", order, " FAILED ", row["detail"])
+        finally
+            GC.gc(true)
+            CUDA.reclaim()
+        end
     end
     return completed
 end
@@ -109,6 +152,10 @@ function main()
     catalog = vcat(CatalogSweep.read_csv(joinpath(@__DIR__, "matrices.csv")),
                    CatalogSweep.read_csv(joinpath(@__DIR__, "legacy-matrices.csv")))
     selected = split(get(ENV, "REAL_MATRICES", "bodyy5,inla_graph_8rtKSK,inla_graph_sem_n2000,bcsstk15,nd3k,inla_graph_animal1"), ',')
+    orders = unique(strip.(split(get(ENV, "BENCH_ORDERS", "natural"), ',')))
+    all(order -> order in ("natural", "amd", "scotch", "stiles", "rcm"), orders) ||
+        error("Unsupported BENCH_ORDERS entry")
+    plan_dir = abspath(expanduser(get(ENV, "BENCH_PLAN_DIR", ".")))
     entries = selected == ["all"] ? catalog :
         [only(filter(row -> row["name"] == name, catalog)) for name in selected]
     scratch = joinpath(homedir(), "orcd", "scratch")
@@ -135,7 +182,8 @@ function main()
             println("Loading ", paths[index])
             A = load_input(paths[index], n)
             base["input_nnz"] = nnz(A)
-            completed |= benchmark_matrix(A, base, output, widths, repeats)
+            base["matrix_sha256"] = CatalogSweep.file_hash(paths[index])
+            completed |= benchmark_orders(A, base, output, widths, repeats, orders, plan_dir)
         catch err
             err isa InterruptException && rethrow()
             base["status"] = "FAILED"
