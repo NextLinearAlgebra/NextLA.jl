@@ -2,9 +2,9 @@
 #
 # The four BLAS element types go to cuBLAS's xSYMM. Anything else (Float16,
 # mixed types) takes NextLA's generic path: a recursive split into cuBLAS GEMMs,
-# with a symmetric pack at the leaves (src/psymm.jl).
+# with a symmetric pack at the leaves (src/symm.jl).
 #
-# psymm! reaches this method at its leaves, so on CUDA the recursive driver is
+# symm! reaches this method at its leaves, so on CUDA the recursive driver is
 # GEMM off the diagonal and cuBLAS SYMM on it.
 
 function NextLA.symm!(side::Char,

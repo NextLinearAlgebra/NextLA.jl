@@ -1,13 +1,13 @@
 # Speed of NextLA's KernelAbstractions SYMM on CUDA, against cuBLAS SYMM/GEMM.
 #
-#   julia --project=bench bench/psymm_bench.jl      (on a GPU node)
+#   julia --project=bench bench/symm_bench.jl      (on a GPU node)
 #
 # Settings, as environment variables:
 #   BENCH_SIZES       n for n×n problems       (512,1024,2048,4096,8192)
 #   BENCH_TYPES       element types            (Float32)
 #   BENCH_SIDES       L and/or R               (L,R)
 #   BENCH_SECONDS     sampling time per row    (1.0)
-#   BENCH_CSV         output file              (bench/results/psymm_<time>.csv)
+#   BENCH_CSV         output file              (bench/results/symm_<time>.csv)
 #
 using NextLA, CUDA, LinearAlgebra, Printf
 using Dates: now, format
@@ -18,7 +18,7 @@ const TYPES      = [getfield(Base, Symbol(t)) for t in _list("BENCH_TYPES", "Flo
 const SIDES      = first.(_list("BENCH_SIDES", "L,R"))
 const SECONDS    = parse(Float64, get(ENV, "BENCH_SECONDS", "1.0"))
 const CSV        = get(ENV, "BENCH_CSV") do
-    joinpath(@__DIR__, "results", "psymm_$(format(now(), "yyyymmdd_HHMMSS")).csv")
+    joinpath(@__DIR__, "results", "symm_$(format(now(), "yyyymmdd_HHMMSS")).csv")
 end
 
 # Seconds per call. One untimed call compiles; each sample waits for the GPU,

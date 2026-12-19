@@ -95,7 +95,7 @@ include("pemv.jl")
 include("ttmqr.jl")
 include("ttqrt.jl")
 include("mxp/mxp.jl")
-include("psymm.jl")
+include("symm.jl")
 include("ptrmm.jl")
 include("pgemm.jl")
 
