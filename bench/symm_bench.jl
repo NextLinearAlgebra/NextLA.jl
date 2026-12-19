@@ -1,6 +1,6 @@
 # Speed of NextLA's KernelAbstractions SYMM on CUDA, against cuBLAS SYMM/GEMM.
 #
-#   julia --project=bench bench/symm_bench.jl      (on a GPU node)
+#   julia --project=bench bench/psymm_bench.jl      (on a GPU node)
 #
 # Settings, as environment variables:
 #   BENCH_SIZES       n for n×n problems       (512,1024,2048,4096,8192)
