@@ -48,9 +48,14 @@ const SYMM_WG = 16
 # would capture its reassigned locals, which allocates and does not compile for
 # a GPU. Tuples of constant length stay in registers.
 
-# The R values of tile column k that belong to work-item i.
+# The R values of tile column k that belong to work-item i (tile1: rows are the
+# block's rows, columns its k).
 @inline _symm_tile(tile, i, k, ::Val{R}) where {R} =
     ntuple(r -> (@inbounds tile[i + (r - 1) * SYMM_WG, k]), Val(R))
+
+# The same for tile2, which is stored the other way round: k down its rows.
+@inline _symm_tile_t(tile, j, k, ::Val{R}) where {R} =
+    ntuple(r -> (@inbounds tile[k, j + (r - 1) * SYMM_WG]), Val(R))
 
 # acc += a * transpose(b), with the R×R acc stored by columns.
 @inline _symm_rank1(acc::NTuple{RR}, a::NTuple{R}, b::NTuple{R}) where {RR, R} =
@@ -58,7 +63,7 @@ const SYMM_WG = 16
 
 @inline function _symm_block(acc, tile1, tile2, i, j, r::Val)
     for k in 1:SYMM_WG
-        acc = _symm_rank1(acc, _symm_tile(tile1, i, k, r), _symm_tile(tile2, j, k, r))
+        acc = _symm_rank1(acc, _symm_tile(tile1, i, k, r), _symm_tile_t(tile2, j, k, r))
     end
     return acc
 end
@@ -88,8 +93,13 @@ local memory is the bottleneck, and R values from each tile feed R² muladds, so
 the reads per muladd fall as 2/R. The stride of SYMM_WG makes neighbouring
 work-items read neighbouring addresses.
 
-tile1 is S×SYMM_WG, rows of the left operand. tile2 holds the right operand
-transposed, so both are read down columns.
+tile1 holds rows of the left operand: S×SYMM_WG, padded to S+SYMM_WG rows. tile2
+holds columns of the right operand as they lie in memory: SYMM_WG×S, k down its
+rows. Both layouts are for the stores: the work-items of a warp vary in i fastest,
+so with tile2 transposed (S rows) a store had 16 work-items 4S bytes apart, all in
+one bank, and tile1's two j in a warp were S floats apart, in the same bank too;
+the padding puts them 16 banks apart. Reads of tile2 are broadcasts (a warp holds
+two values of j), so its layout costs them nothing.
 
 Indices are recomputed after each @synchronize because plain locals do not
 survive one on the CPU backend."""
@@ -101,8 +111,8 @@ survive one on the CPU backend."""
     gi, gj = @index(Group, NTuple)
     i,  j  = @index(Local, NTuple)
 
-    tile1 = @localmem TAcc (R * SYMM_WG, SYMM_WG)
-    tile2 = @localmem TAcc (R * SYMM_WG, SYMM_WG)
+    tile1 = @localmem TAcc ((R + 1) * SYMM_WG, SYMM_WG)
+    tile2 = @localmem TAcc (SYMM_WG, R * SYMM_WG)
 
     acc = @private NTuple{R * R, TAcc} 1
     @inbounds acc[1] = _symm_zeros(TAcc, Val(R * R))
@@ -121,7 +131,7 @@ survive one on the CPU backend."""
         k2 = t * SYMM_WG + i
         for r in 0:(R - 1)
             J = J0 + r * SYMM_WG
-            @inbounds tile2[j + r * SYMM_WG, i] = (J <= M && k2 <= K) ?
+            @inbounds tile2[i, j + r * SYMM_WG] = (J <= M && k2 <= K) ?
                 TAcc(left ? B[k2, J] : _sym_at(A, k2, J, lower)) : zero(TAcc)
         end
 
