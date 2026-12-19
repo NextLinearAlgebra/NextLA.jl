@@ -21,6 +21,7 @@ function _symm_case(::Type{T}, side, m, n; seed = 7) where {T}
     k = side == 'L' ? m : n
     R = rand(rng, T, k, k)
     S = R + transpose(R)                      # symmetric, not Hermitian
+    @assert issymmetric(S)
     B = rand(rng, T, m, n)
     C = rand(rng, T, m, n)
     return S, B, C

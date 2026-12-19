@@ -42,11 +42,15 @@ relerr(X, Y) = norm(X .- Y) / norm(Y)
 function run_case(io, ::Type{T}, side, n) where {T}
     CUDA.seed!(1)
     R = CUDA.rand(T, n, n)
-    A = R .+ transpose(R)
+    S = R .+ transpose(R)
     CUDA.unsafe_free!(R)
+    all(S .== transpose(S)) || error("benchmark matrix is not symmetric")
+    # SYMM gets only the lower triangle: NaN above the diagonal makes any read of
+    # the wrong triangle show up as an error. GEMM needs the full S.
+    A = ifelse.((1:n) .>= (1:n)', S, T(NaN))
     B = CUDA.rand(T, n, n)
     C = CUDA.zeros(T, n, n)
-    X, Y = side == 'L' ? (A, B) : (B, A)
+    X, Y = side == 'L' ? (S, B) : (B, S)
     uplo, α, β = 'L', one(T), zero(T)
 
     ref = CUDA.zeros(T, n, n)
@@ -78,7 +82,7 @@ function run_case(io, ::Type{T}, side, n) where {T}
                           flops / tmin / 1e9, tmin / base, err), ','))
         flush(io)
     end
-    foreach(CUDA.unsafe_free!, (A, B, C, ref))
+    foreach(CUDA.unsafe_free!, (S, A, B, C, ref))
     return nothing
 end
 

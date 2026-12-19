@@ -24,17 +24,18 @@ export symm!, SYMM_KERNEL!
 end
 
 # C := beta*C. beta == 0 overwrites, clearing any NaN in C.
+# Full simple beta multiply via matrix scalar product.
 function _symm_scale!(beta, C::AbstractMatrix)
     if iszero(beta)
-        fill!(C, zero(eltype(C)))
-    elseif !isone(beta)
+        fill!(C, zero(eltype(C))) # faster than mult
+    elseif !isone(beta) # not necessary to scale by 1
         C .*= beta
     end
     return C
 end
 
 # A[r, c] of the full symmetric matrix, read from the stored triangle only.
-# The indices are selected, not the load, so work-items do not branch apart.
+# The indices are selected, not the load, so work-items do not branch apart. 
 @inline function _sym_at(A, r, c, lower::Bool)
     stored = lower ? r >= c : r <= c
     return @inbounds A[ifelse(stored, r, c), ifelse(stored, c, r)]
@@ -78,25 +79,24 @@ end
     return nothing
 end
 
-# Tiled matmul with A's missing triangle mirrored during the tile load.
-#   left:  C (N×M) = alpha * A (N×N) * B + beta * C,  K = N
-#   right: C (N×M) = alpha * B * A (M×M) + beta * C,  K = M
-#
-# A workgroup computes an S×S block of C, S = R*SYMM_WG, and each work-item an
-# R×R share of it in registers: the elements (i, j) + SYMM_WG*(0:R-1). Reading
-# local memory is the bottleneck, and R values from each tile feed R² muladds, so
-# the reads per muladd fall as 2/R. The stride of SYMM_WG makes neighbouring
-# work-items read neighbouring addresses.
-#
-# tile1 is S×SYMM_WG, rows of the left operand. tile2 holds the right operand
-# transposed, so both are read down columns.
-#
-# Indices are recomputed after each @synchronize because plain locals do not
-# survive one on the CPU backend.
+"""Tiled matmul with A's missing triangle mirrored during the tile load.
+  left:  C (N×M) = alpha * A (N×N) * B + beta * C,  K = N
+  right: C (N×M) = alpha * B * A (M×M) + beta * C,  K = M
+A workgroup computes an S×S block of C, S = R*SYMM_WG, and each work-item an
+R×R share of it in registers: the elements (i, j) + SYMM_WG*(0:R-1). Reading
+local memory is the bottleneck, and R values from each tile feed R² muladds, so
+the reads per muladd fall as 2/R. The stride of SYMM_WG makes neighbouring
+work-items read neighbouring addresses.
+
+tile1 is S×SYMM_WG, rows of the left operand. tile2 holds the right operand
+transposed, so both are read down columns.
+
+Indices are recomputed after each @synchronize because plain locals do not
+survive one on the CPU backend."""
 @kernel function symm_kernel!(
     C, @Const(A), @Const(B), N::Int, K::Int, M::Int, ::Type{TAcc}, alpha, beta,
-    left::Bool, lower::Bool, ::Val{R}
-) where {TAcc, R}
+    ::Val{left}, ::Val{lower}, ::Val{R}
+) where {TAcc, left, lower, R}
 
     gi, gj = @index(Group, NTuple)
     i,  j  = @index(Local, NTuple)
@@ -108,12 +108,12 @@ end
     @inbounds acc[1] = _symm_zeros(TAcc, Val(R * R))
 
     for t in 0:(cld(K, SYMM_WG) - 1)
-        I0 = (gi - 1) * R * SYMM_WG + i
+        I0 = (gi - 1) * R * SYMM_WG + i # tile up the matrix with representative points
         J0 = (gj - 1) * R * SYMM_WG + j
 
         k1 = t * SYMM_WG + j
-        for r in 0:(R - 1)
-            I = I0 + r * SYMM_WG
+        for r in 0:(R - 1) # run through all rows
+            I = I0 + r * SYMM_WG # access each element within the tile row
             @inbounds tile1[i + r * SYMM_WG, j] = (I <= N && k1 <= K) ?
                 TAcc(left ? _sym_at(A, I, k1, lower) : B[I, k1]) : zero(TAcc)
         end
@@ -138,14 +138,12 @@ end
 end
 
 # Workgroups below which a GPU runs short of work and a smaller R is faster.
-# Measured on an L40S (142 compute units): R = 2 wins at n = 512, 4 at 1000 and 8
-# from 2048.
 const SYMM_MIN_GROUPS = 256
 
 # The largest R that keeps the device busy. R = 8 needs 64 accumulators per
-# work-item, too many registers for elements over 4 bytes; nor does it suit a CPU.
+# work-item, too many registers for elements over 4 bytes.
 function _symm_regs(backend, ::Type{T}, m::Int, n::Int) where {T}
-    rmax = sizeof(T) <= 4 && !(backend isa KernelAbstractions.CPU) ? 8 : 4
+    rmax = sizeof(T) <= 4 && !(backend isa KernelAbstractions.CPU) ? 8 : 4 # check [that backend is a] GPU
     for R in (8, 4)
         S = R * SYMM_WG
         R <= rmax && cld(m, S) * cld(n, S) >= SYMM_MIN_GROUPS && return R
@@ -156,8 +154,10 @@ end
 function _symm_launch!(side::Char, uplo::Char, alpha, A, B, beta, C, m::Int, n::Int,
                        ::Type{TAcc}, r::Val{R}) where {TAcc, R}
     S = R * SYMM_WG
+    # side and uplo are Vals so that each case compiles its own kernel, without the
+    # loads and branches of the others.
     symm_kernel!(KernelAbstractions.get_backend(C), (SYMM_WG, SYMM_WG))(
-        C, A, B, m, size(A, 1), n, TAcc, TAcc(alpha), TAcc(beta), side == 'L', uplo == 'L', r;
+        C, A, B, m, size(A, 1), n, TAcc, TAcc(alpha), TAcc(beta), Val(side == 'L'), Val(uplo == 'L'), r;
         ndrange = (cld(m, S) * SYMM_WG, cld(n, S) * SYMM_WG))
     return C
 end
