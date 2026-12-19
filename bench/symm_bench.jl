@@ -75,6 +75,7 @@ end
 
 function run_case(io, ::Type{T}, side, n, k) where {T}
     bdims = side == 'L' ? (n, k) : (k, n)
+    GC.gc(); CUDA.reclaim()   # else memory the pool keeps for reuse counts as used
     if bytes_needed(T, n, k) > 0.9 * CUDA.available_memory()
         @printf("\n%s  side=%s  n=%d  B=%d×%d: skipped, too big for GPU memory\n", T, side, n, bdims...)
         return nothing
