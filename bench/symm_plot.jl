@@ -1,11 +1,12 @@
-# Figure from a symm_bench.jl CSV: runtime ratio baseline / NextLA SYMM (×100%),
-# one panel per (side, shape of B). Higher is better for Julia. Writes an SVG; no packages.
+# Figure from a symm_bench.jl or gemm_bench.jl CSV: runtime ratio baseline / NextLA
+# (×100%), one panel per (side, shape of B). Higher is better for Julia. Writes an
+# SVG; no packages. The CSV's NextLA routine says which benchmark it came from.
 #
 #   julia bench/symm_plot.jl bench/results/symm_<time>.csv [out.svg] [gpu label]
 #
 #   PLOT_TYPE      element type to plot: Float16, Float32 or Float64   (Float32)
 #   PLOT_BASELINE  routine to divide by   (cuBLAS SYMM if the CSV has it for PLOT_TYPE,
-#                  else cuBLAS GEMM f32acc, as for Float16)
+#                  else cuBLAS GEMM f32acc, as for Float16, else cuBLAS GEMM)
 #
 # Shapes: rectangle is the k = 256 run, square the k = n run (BENCH_BCOLS=256,n).
 
@@ -22,9 +23,12 @@ col(name) = findfirst(==(name), hdr)
 rows = [split(l, ',') for l in lines[2:end] if !isempty(l)]
 routines = Set(r[col("routine")] for r in rows if r[col("type")] == TYPE)
 const BASE = get(ENV, "PLOT_BASELINE") do
-    "cuBLAS SYMM" in routines ? "cuBLAS SYMM" : "cuBLAS GEMM f32acc"
+    "cuBLAS SYMM" in routines ? "cuBLAS SYMM" :
+    "cuBLAS GEMM f32acc" in routines ? "cuBLAS GEMM f32acc" : "cuBLAS GEMM"
 end
 BASE in routines || error("no $BASE rows for $TYPE in $CSVFILE")
+const NEXTLA = "NextLA GEMM_ADD!" in routines ? "NextLA GEMM_ADD!" : "NextLA SYMM_KERNEL!"
+const OP     = NEXTLA == "NextLA GEMM_ADD!" ? "GEMM" : "SYMM"
 BASELABEL = Dict("cuBLAS SYMM" => "cuBLAS", "cuBLAS GEMM f32acc" => "cuBLAS GEMM (FP32 accum.)",
                  "cuBLAS GEMM" => "cuBLAS GEMM")
 TYPELABEL = Dict("Float16" => "FP16", "Float32" => "FP32", "Float64" => "FP64")
@@ -41,7 +45,7 @@ for r in rows
         v = get!(data, (r[col("side")], shape, n), [NaN, NaN, NaN])
         if r[col("routine")] == BASE
             v[1] = t
-        elseif r[col("routine")] == "NextLA SYMM_KERNEL!"
+        elseif r[col("routine")] == NEXTLA
             v[2] = t
             v[3] = parse(Float64, r[col("rel_err")])
         end
@@ -70,14 +74,14 @@ line(x1, y1, x2, y2; stroke="#999", dash="", w=1) =
 
 p("""<svg xmlns="http://www.w3.org/2000/svg" width="$W" height="$H" viewBox="0 0 $W $H" font-family="Helvetica, Arial, sans-serif">""")
 p("""<rect width="100%" height="100%" fill="white"/>""")
-txt(W / 2, 32, "Runtime Ratio: $(get(BASELABEL, BASE, BASE)) vs. Julia (NextLA) SYMM, $(get(TYPELABEL, TYPE, TYPE))";
+txt(W / 2, 32, "Runtime Ratio: $(get(BASELABEL, BASE, BASE)) vs. Julia (NextLA) $OP, $(get(TYPELABEL, TYPE, TYPE))";
     size=20, weight="bold")
 txt(W / 2, 56, "(Higher Values Indicate Better Julia Performance)"; size=15, style="italic")
 
 y0 = H_TOP
 for (ci, sh) in enumerate(shapes)
     txt(W_ROWLBL + (ci - 0.5) * W_PANEL, y0 + 32,
-        sh === :rect ? "rectangle B: n×$RECT_K (side L), $RECT_K×n (side R)" : "square B: n×n"; size=15)
+        sh === :rect ? (OP == "GEMM" ? "rectangle B: n×$RECT_K" : "rectangle B: n×$RECT_K (side L), $RECT_K×n (side R)") : "square B: n×n"; size=15)
     ci > 1 && line(W_ROWLBL + (ci - 1) * W_PANEL, y0, W_ROWLBL + (ci - 1) * W_PANEL, H - H_LEG; stroke="#bbb")
 end
 line(W_ROWLBL - 10, y0, W_ROWLBL - 10, H - H_LEG; stroke="#bbb")
@@ -85,8 +89,8 @@ line(W_ROWLBL - 10, y0, W_ROWLBL - 10, H - H_LEG; stroke="#bbb")
 for (ri, side) in enumerate(sides)
     top = H_TOP + H_COLHDR + (ri - 1) * H_PANEL
     line(20, top, W - 20, top; dash="4,4", stroke="#bbb")
-    txt(W_ROWLBL / 2 - 5, top + H_PANEL / 2, "SYMM"; size=20)
-    txt(W_ROWLBL / 2 - 5, top + H_PANEL / 2 + 22, "side = $side"; size=14, fill="#555")
+    txt(W_ROWLBL / 2 - 5, top + H_PANEL / 2, OP; size=20)
+    OP == "SYMM" && txt(W_ROWLBL / 2 - 5, top + H_PANEL / 2 + 22, "side = $side"; size=14, fill="#555")
     for (ci, shape) in enumerate(shapes)
         left = W_ROWLBL + (ci - 1) * W_PANEL
         px0, px1 = left + 70, left + W_PANEL - 25          # plot area
