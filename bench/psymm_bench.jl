@@ -1,4 +1,4 @@
-# Speed of NextLA's KernelAbstractions SYMM on CUDA, against cuBLAS.
+# Speed of NextLA's KernelAbstractions SYMM on CUDA, against cuBLAS SYMM/GEMM.
 #
 #   julia --project=bench bench/psymm_bench.jl      (on a GPU node)
 #
@@ -9,9 +9,6 @@
 #   BENCH_SECONDS     sampling time per row    (1.0)
 #   BENCH_CSV         output file              (bench/results/psymm_<time>.csv)
 #
-# GEMM_ADD! is the reference that matters for the KA code: it is the same tiled
-# kernel without the mirrored load, so symm!/GEMM_ADD! is the cost of symmetry.
-
 using NextLA, CUDA, LinearAlgebra, Printf
 using Dates: now, format
 
@@ -55,35 +52,29 @@ function run_case(io, ::Type{T}, side, n) where {T}
     ref = CUDA.zeros(T, n, n)
     CUDA.CUBLAS.symm!(side, uplo, α, A, B, β, ref)
 
-    # OpenBLAS on the host: SYMM is BLAS, so this is the CPU/LAPACK-side reference.
-    hA, hB, hC = Array(A), Array(B), zeros(T, n, n)
-
-    # name, threshold (always 0; keeps the CSV columns), call, and the output that
-    # should equal ref (nothing for GEMM_ADD!, which accumulates)
+    # Call the source kernel directly: symm! dispatches to cuBLAS for these types.
     cases = Any[
-        ("cuBLAS symm!", 0, () -> CUDA.CUBLAS.symm!(side, uplo, α, A, B, β, C), C),
-        ("cuBLAS gemm!", 0, () -> CUDA.CUBLAS.gemm!('N', 'N', α, X, Y, β, C), C),
-        ("GEMM_ADD!", 0, () -> NextLA.GEMM_ADD!(X, Y, C), nothing),
-        ("symm!", 0, () -> NextLA.symm!(side, uplo, α, A, B, β, C), C),
-        ("CPU BLAS symm!", 0, () -> BLAS.symm!(side, uplo, α, hA, hB, β, hC), hC),
+        ("cuBLAS SYMM", () -> CUDA.CUBLAS.symm!(side, uplo, α, A, B, β, C), C),
+        ("NextLA SYMM_KERNEL!", () -> NextLA.SYMM_KERNEL!(side, uplo, α, A, B, β, C), C),
+        ("cuBLAS GEMM", () -> CUDA.CUBLAS.gemm!('N', 'N', α, X, Y, β, C), C),
     ]
 
     @printf("\n%s  side=%s  n=%d\n", T, side, n)
-    @printf("  %-14s %9s %12s %12s %10s %10s %9s\n",
-            "routine", "threshold", "min ms", "median ms", "GFLOP/s", "vs cuBLAS", "rel err")
+    @printf("  %-22s %12s %12s %10s %16s %9s\n",
+            "routine", "min ms", "median ms", "GFLOP/s", "vs cuBLAS SYMM", "rel err")
     flops = 2.0 * n^3
     base = 0.0
-    for (name, th, f, out) in cases
+    for (name, f, out) in cases
         ts = sample(f)
         tmin, tmed = ts[1], ts[cld(end, 2)]
-        base == 0 && (base = tmin)
+        name == "cuBLAS SYMM" && (base = tmin)
         checked = out !== nothing
         err = checked ? Float64(relerr(CuArray(out), ref)) : NaN
         checked && !(err < sqrt(eps(real(T)))) && @warn "$name is WRONG, ignore its speed" err
-        @printf("  %-14s %9s %12.3f %12.3f %10.1f %9.2fx %9s\n", name,
-                th == 0 ? "-" : string(th), 1e3tmin, 1e3tmed, flops / tmin / 1e9,
+        @printf("  %-22s %12.3f %12.3f %10.1f %15.2fx %9s\n", name,
+                1e3tmin, 1e3tmed, flops / tmin / 1e9,
                 tmin / base, checked ? @sprintf("%.1e", err) : "-")
-        println(io, join((T, side, n, name, th, tmin, tmed, length(ts),
+        println(io, join((T, side, n, name, tmin, tmed, length(ts),
                           flops / tmin / 1e9, tmin / base, err), ','))
         flush(io)
     end
@@ -100,7 +91,7 @@ function main()
     println("vs cuBLAS = time relative to cuBLAS symm!, lower is better")
     mkpath(dirname(abspath(CSV)))
     open(CSV, "w") do io
-        println(io, "type,side,n,routine,threshold,min_s,median_s,samples,gflops,vs_cublas_symm,rel_err")
+        println(io, "type,side,n,routine,min_s,median_s,samples,gflops,vs_cublas_symm,rel_err")
         for T in TYPES, side in SIDES, n in SIZES
             run_case(io, T, side, n)
         end
