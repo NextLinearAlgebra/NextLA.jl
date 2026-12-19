@@ -41,10 +41,12 @@ sizes = sort!(unique(key[3] for key in keys(data)))
 sides = sort!(unique(key[1] for key in keys(data)))
 label(n) = n >= 16384 ? "$(n ÷ 1024)k" : string(n)
 tol = sqrt(eps(getfield(Base, Symbol(TYPE))))
+# only the shapes this CSV has
+shapes = [sh for sh in (:rect, :square) if any(key -> key[2] == sh, keys(data))]
 
 # Layout
 W_ROWLBL, W_PANEL, H_PANEL, H_TOP, H_COLHDR, H_LEG = 150, 520, 260, 80, 50, 60
-W = W_ROWLBL + 2W_PANEL
+W = W_ROWLBL + length(shapes) * W_PANEL
 H = H_TOP + H_COLHDR + length(sides) * H_PANEL + H_LEG
 io = IOBuffer()
 p(s...) = println(io, s...)
@@ -60,9 +62,11 @@ txt(W / 2, 32, "Runtime Ratio: cuBLAS vs. Julia (NextLA) SYMM, FP32"; size=20, w
 txt(W / 2, 56, "(Higher Values Indicate Better Julia Performance)"; size=15, style="italic")
 
 y0 = H_TOP
-txt(W_ROWLBL + W_PANEL / 2, y0 + 32, "rectangle B: n×$RECT_K (side L), $RECT_K×n (side R)"; size=15)
-txt(W_ROWLBL + 1.5W_PANEL, y0 + 32, "square B: n×n"; size=15)
-line(W_ROWLBL + W_PANEL, y0, W_ROWLBL + W_PANEL, H - H_LEG; stroke="#bbb")
+for (ci, sh) in enumerate(shapes)
+    txt(W_ROWLBL + (ci - 0.5) * W_PANEL, y0 + 32,
+        sh === :rect ? "rectangle B: n×$RECT_K (side L), $RECT_K×n (side R)" : "square B: n×n"; size=15)
+    ci > 1 && line(W_ROWLBL + (ci - 1) * W_PANEL, y0, W_ROWLBL + (ci - 1) * W_PANEL, H - H_LEG; stroke="#bbb")
+end
 line(W_ROWLBL - 10, y0, W_ROWLBL - 10, H - H_LEG; stroke="#bbb")
 
 for (ri, side) in enumerate(sides)
@@ -70,7 +74,7 @@ for (ri, side) in enumerate(sides)
     line(20, top, W - 20, top; dash="4,4", stroke="#bbb")
     txt(W_ROWLBL / 2 - 5, top + H_PANEL / 2, "SYMM"; size=20)
     txt(W_ROWLBL / 2 - 5, top + H_PANEL / 2 + 22, "side = $side"; size=14, fill="#555")
-    for (ci, shape) in enumerate((:rect, :square))
+    for (ci, shape) in enumerate(shapes)
         left = W_ROWLBL + (ci - 1) * W_PANEL
         px0, px1 = left + 70, left + W_PANEL - 25          # plot area
         py0, py1 = top + 20, top + H_PANEL - 45            # top, baseline
