@@ -221,15 +221,24 @@ function _symm_split(m::Int, n::Int, k::Int, R::Int)
     return max(1, min(cld(SYMM_MIN_GROUPS, groups), cld(k, SYMM_WG) ÷ SYMM_MIN_SLICE_TILES))
 end
 
-# (R, slices). On a GPU, keep the largest R and split K when C alone has too few
-# blocks; only when K is too short to split fall back to a smaller R. The CPU
+# Workgroups, after splitting K, that a GPU needs at the least (about one per SM
+# on an L40S). An R that cannot reach them even split gives way to a smaller R.
+const SYMM_MIN_SPLIT_GROUPS = 128
+
+# (R, slices). On a GPU, the largest R that, with K split as far as it allows,
+# still makes SYMM_MIN_SPLIT_GROUPS workgroups. On an L40S, FP32: R = 8 from
+# n = 1024, R = 4 split at n = 512, where R = 8 split had too few groups. The CPU
 # backend does not split.
 function _symm_plan(backend, ::Type{T}, m::Int, n::Int, k::Int) where {T}
     backend isa KernelAbstractions.CPU && return (_symm_regs(backend, T, m, n), 1)
     rmax = sizeof(T) <= 4 ? 8 : 4
-    P = _symm_split(m, n, k, rmax)
-    P > 1 && return (rmax, P)
-    return (_symm_regs(backend, T, m, n), 1)
+    for R in (8, 4)
+        R <= rmax || continue
+        S = R * SYMM_WG
+        P = _symm_split(m, n, k, R)
+        cld(m, S) * cld(n, S) * P >= SYMM_MIN_SPLIT_GROUPS && return (R, P)
+    end
+    return (2, _symm_split(m, n, k, 2))
 end
 
 function _symm_launch!(side::Char, uplo::Char, alpha, A, B, beta, C, m::Int, n::Int,
