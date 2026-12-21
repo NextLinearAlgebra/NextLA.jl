@@ -219,10 +219,12 @@ survive one on the CPU backend."""
     I0 = (gi - 1) * R * SYMM_WG + i
     J0 = (_symm_gjj(gj, M, Val(R), Val(split)) - 1) * R * SYMM_WG + j
     if split
-        @inbounds _symm_store_partial!(W, acc[1], I0, J0, i, j, N, M,
+        # @inline at the call: without it the store stays a call, and the
+        # R² accumulators go to it through local memory.
+        @inbounds @inline _symm_store_partial!(W, acc[1], I0, J0, i, j, N, M,
                                        _symm_gk(gj, M, Val(R), Val(split)), Val(R))
     else
-        @inbounds _symm_store!(C, acc[1], I0, J0, i, j, N, M, alpha, beta, Val(R))
+        @inbounds @inline _symm_store!(C, acc[1], I0, J0, i, j, N, M, alpha, beta, Val(R))
     end
 end
 
