@@ -48,14 +48,31 @@ const SYMM_WG = 16
 # would capture its reassigned locals, which allocates and does not compile for
 # a GPU. Tuples of constant length stay in registers.
 
-# The R values of tile column k that belong to work-item i (tile1: rows are the
-# block's rows, columns its k).
-@inline _symm_tile(tile, i, k, ::Val{R}) where {R} =
-    ntuple(r -> (@inbounds tile[i + (r - 1) * SYMM_WG, k]), Val(R))
+# Which rows (columns) of the block work-item i (j) owns: R of them, in runs of
+# V = min(R, 4) adjacent ones, the runs SYMM_WG*V apart. The q-th, 0-based:
+#   R = 8:  4(i-1) .+ (0:3)  and  64 + 4(i-1) .+ (0:3)
+# Adjacent values in local memory, at a 16-byte-aligned start, let one 128-bit
+# load (ld.shared.v4) fetch four of them; the work-items of a quarter-warp read
+# 8 adjacent runs, 128 bytes, without bank conflicts.
+@inline function _symm_own(i, q, ::Val{R}) where {R}
+    V = min(R, 4)
+    return ((q - 1) ÷ V) * SYMM_WG * V + V * (i - 1) + (q - 1) % V
+end
 
-# The same for tile2, which is stored the other way round: k down its rows.
-@inline _symm_tile_t(tile, j, k, ::Val{R}) where {R} =
-    ntuple(r -> (@inbounds tile[k, j + (r - 1) * SYMM_WG]), Val(R))
+# tile[row .+ (0:3), k]: four adjacent values, row - 1 a multiple of 4 and each
+# tile column a multiple of 16 bytes long. A backend with a 128-bit local load
+# adds a method for its local-memory arrays (ext/cuda/symm.jl); LLVM does not
+# merge these four loads by itself.
+@inline _symm_ld4(tile, row, k) = ntuple(v -> (@inbounds tile[row + v - 1, k]), Val(4))
+
+# The R values of tile column k that belong to work-item i. Both tiles are
+# stored with the block's rows (tile1) or columns (tile2) down their rows.
+@inline function _symm_tile(tile, i, k, r::Val{R}) where {R}
+    R < 4 && return ntuple(q -> (@inbounds tile[_symm_own(i, q, r) + 1, k]), Val(R))
+    runs = ntuple(g -> _symm_ld4(tile, _symm_own(i, 4(g - 1) + 1, r) + 1, k), Val(R ÷ 4))
+    return ntuple(q -> runs[(q - 1) ÷ 4 + 1][(q - 1) % 4 + 1], Val(R))
+end
+@inline _symm_tile_t(tile, j, k, r::Val) = _symm_tile(tile, j, k, r)
 
 # acc += a * transpose(b), with the R×R acc stored by columns.
 @inline _symm_rank1(acc::NTuple{RR}, a::NTuple{R}, b::NTuple{R}) where {RR, R} =
@@ -70,10 +87,10 @@ end
 
 @inline _symm_zeros(::Type{T}, ::Val{RR}) where {T, RR} = ntuple(_ -> zero(T), Val(RR))
 
-@inline function _symm_store!(C, acc::NTuple{RR}, I0, J0, N, M, alpha, beta, ::Val{R}) where {RR, R}
+@inline function _symm_store!(C, acc::NTuple{RR}, I0, J0, i, j, N, M, alpha, beta, r::Val{R}) where {RR, R}
     ntuple(Val(RR)) do q
-        I = I0 + ((q - 1) % R) * SYMM_WG
-        J = J0 + ((q - 1) ÷ R) * SYMM_WG
+        I = I0 - i + 1 + _symm_own(i, (q - 1) % R + 1, r)
+        J = J0 - j + 1 + _symm_own(j, (q - 1) ÷ R + 1, r)
         if I <= N && J <= M
             v = @inbounds alpha * acc[q]
             # beta == 0 must not read C.
@@ -84,14 +101,34 @@ end
     return nothing
 end
 
-# Split-K: the partial sum of one slice of K, unscaled, into W[:, :, gk].
-@inline function _symm_store_partial!(W, acc::NTuple{RR}, I0, J0, N, M, gk, ::Val{R}) where {RR, R}
-    ntuple(Val(RR)) do q
-        I = I0 + ((q - 1) % R) * SYMM_WG
-        J = J0 + ((q - 1) ÷ R) * SYMM_WG
-        if I <= N && J <= M
-            @inbounds W[I, J, gk] = acc[q]
+# W[I .+ (0:3), J, gk] = v. A backend with a 128-bit global store adds a method
+# (ext/cuda/symm_kernel.jl): W's rows are padded to whole blocks, so I - 1 is a
+# multiple of 4 and the four rows exist.
+@inline function _symm_st4!(W, I, J, gk, v::NTuple{4})
+    ntuple(q -> (@inbounds W[I + q - 1, J, gk] = v[q]; nothing), Val(4))
+    return nothing
+end
+
+# Split-K: the partial sum of one slice of K, unscaled, into W[:, :, gk]. W has
+# a row for every row of every block (padded past N), so the runs of 4 adjacent
+# rows a work-item owns go out as single stores; only columns past M are skipped.
+@inline function _symm_store_partial!(W, acc::NTuple{RR}, I0, J0, i, j, N, M, gk, r::Val{R}) where {RR, R}
+    if R < 4
+        ntuple(Val(RR)) do q
+            I = I0 - i + 1 + _symm_own(i, (q - 1) % R + 1, r)
+            J = J0 - j + 1 + _symm_own(j, (q - 1) ÷ R + 1, r)
+            J <= M && (@inbounds W[I, J, gk] = acc[q])
+            nothing
         end
+        return nothing
+    end
+    ntuple(Val(R * (R ÷ 4))) do u
+        c = (u - 1) ÷ (R ÷ 4) + 1          # column of the R×R share
+        g = (u - 1) % (R ÷ 4)              # run of 4 rows
+        I = I0 - i + 1 + _symm_own(i, 4g + 1, r)
+        J = J0 - j + 1 + _symm_own(j, c, r)
+        q0 = (c - 1) * R + 4g
+        J <= M && _symm_st4!(W, I, J, gk, (acc[q0 + 1], acc[q0 + 2], acc[q0 + 3], acc[q0 + 4]))
         nothing
     end
     return nothing
@@ -110,18 +147,22 @@ end
   left:  C (N×M) = alpha * A (N×N) * B + beta * C,  K = N
   right: C (N×M) = alpha * B * A (M×M) + beta * C,  K = M
 A workgroup computes an S×S block of C, S = R*SYMM_WG, and each work-item an
-R×R share of it in registers: the elements (i, j) + SYMM_WG*(0:R-1). Reading
-local memory is the bottleneck, and R values from each tile feed R² muladds, so
-the reads per muladd fall as 2/R. The stride of SYMM_WG makes neighbouring
-work-items read neighbouring addresses.
+R×R share of it in registers. Reading local memory is the bottleneck, and R
+values from each tile feed R² muladds, so the reads per muladd fall as 2/R.
 
-tile1 holds rows of the left operand: S×SYMM_WG, padded to S+SYMM_WG rows. tile2
-holds columns of the right operand as they lie in memory: SYMM_WG×S, k down its
-rows. Both layouts are for the stores: the work-items of a warp vary in i fastest,
-so with tile2 transposed (S rows) a store had 16 work-items 4S bytes apart, all in
-one bank, and tile1's two j in a warp were S floats apart, in the same bank too;
-the padding puts them 16 banks apart. Reads of tile2 are broadcasts (a warp holds
-two values of j), so its layout costs them nothing.
+The tiles are loaded with work-item (i, j) at rows (columns) i + SYMM_WG*r of the
+block, so that neighbouring work-items read neighbouring addresses of A and B.
+For the multiply, work-item i owns other rows: runs of 4 adjacent ones
+(_symm_own; R = 8: 4(i-1) .+ (0:3) and 64 + 4(i-1) .+ (0:3)), so that on CUDA one
+128-bit load (ld.shared.v4) fetches four of them (_symm_ld4): at R = 8, 4 loads
+per k instead of 16. Split-K partial sums go out the same way, 4 rows per
+128-bit store (_symm_st4!). Other backends do the four loads or stores one by
+one.
+
+Both tiles hold the block's rows (tile1) or columns (tile2) down their rows, k
+across. tile1 is padded to S+SYMM_WG rows: the two j of a warp then store 16
+banks apart, not into one. tile2 is padded by 4 rows, which keeps its columns
+16-byte aligned and leaves its stores (16 work-items, k varying) 2-way in conflict.
 
 With split (split-K), the K-tiles are cut into slices of tps tiles, a workgroup
 sums over one slice only, and writes its unscaled partial sum to W[:, :, slice];
@@ -139,7 +180,9 @@ survive one on the CPU backend."""
     i,  j  = @index(Local, NTuple)
 
     tile1 = @localmem TAcc ((R + 1) * SYMM_WG, SYMM_WG)
-    tile2 = @localmem TAcc (SYMM_WG, R * SYMM_WG)
+    # Columns of the block down tile2's rows, for 128-bit reads; padded by 4 so
+    # that a store's 16 work-items (i, k varying) fall in 8 banks, not one.
+    tile2 = @localmem TAcc (R * SYMM_WG + 4, SYMM_WG)
 
     acc = @private NTuple{R * R, TAcc} 1
     @inbounds acc[1] = _symm_zeros(TAcc, Val(R * R))
@@ -162,7 +205,7 @@ survive one on the CPU backend."""
         k2 = t * SYMM_WG + i
         for r in 0:(R - 1)
             J = J0 + r * SYMM_WG
-            @inbounds tile2[i, j + r * SYMM_WG] = (J <= M && k2 <= K) ?
+            @inbounds tile2[j + r * SYMM_WG, i] = (J <= M && k2 <= K) ?
                 TAcc(left ? B[k2, J] : _sym_at(A, k2, J, lower)) : zero(TAcc)
         end
 
@@ -176,10 +219,10 @@ survive one on the CPU backend."""
     I0 = (gi - 1) * R * SYMM_WG + i
     J0 = (_symm_gjj(gj, M, Val(R), Val(split)) - 1) * R * SYMM_WG + j
     if split
-        @inbounds _symm_store_partial!(W, acc[1], I0, J0, N, M,
+        @inbounds _symm_store_partial!(W, acc[1], I0, J0, i, j, N, M,
                                        _symm_gk(gj, M, Val(R), Val(split)), Val(R))
     else
-        @inbounds _symm_store!(C, acc[1], I0, J0, N, M, alpha, beta, Val(R))
+        @inbounds _symm_store!(C, acc[1], I0, J0, i, j, N, M, alpha, beta, Val(R))
     end
 end
 
@@ -251,7 +294,8 @@ function _symm_launch!(side::Char, uplo::Char, alpha, A, B, beta, C, m::Int, n::
     tps = cld(cld(k, SYMM_WG), P)
     P = cld(cld(k, SYMM_WG), tps)
     split = P > 1
-    W = split ? KernelAbstractions.allocate(backend, TAcc, m, n, P) : nothing
+    # Rows padded to whole blocks, for _symm_store_partial!'s 4-row stores.
+    W = split ? KernelAbstractions.allocate(backend, TAcc, cld(m, S) * S, n, P) : nothing
     # side and uplo are Vals so that each case compiles its own kernel, without the
     # loads and branches of the others.
     symm_kernel!(backend, (SYMM_WG, SYMM_WG))(
