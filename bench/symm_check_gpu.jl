@@ -15,6 +15,10 @@ for R in (2, 4, 8)
             "  st.shared ", cnt(r"st\.shared"), "  fma.rn.f32 ", cnt(r"fma\.rn\.f32"),
             "  ld/st.local (spills) ", cnt(r"ld\.local"), "/", cnt(r"st\.local"),
             "  bytes ", length(ptx))
+    # Device functions left as calls (not inlined): their arguments go through
+    # local memory.
+    calls = unique(m.captures[1] for m in eachmatch(r"\.func\s+(?:\([^)]*\)\s*)?(\w+)\(", ptx))
+    isempty(calls) || println("      calls: ", join(calls, ", "))
     # Registers, spills and local memory per kernel, from ptxas (as CUDA.jl's
     # own compile would see them); skipped if CUDA_Compiler_jll is not at hand.
     try
@@ -22,7 +26,7 @@ for R in (2, 4, 8)
         cap = CUDA.capability(CUDA.device())
         f = tempname() * ".ptx"
         write(f, ptx)
-        info = read(pipeline(`$(jll.ptxas()) -arch=sm_$(cap.major)$(cap.minor) -v $f -o /dev/null`;
+        info = read(pipeline(`$(jll.ptxas()) -arch=sm_$(cap.major)$(cap.minor) -c -v $f -o /dev/null`;
                              stderr = stdout), String)
         rm(f; force = true)
         for l in split(info, '\n')
