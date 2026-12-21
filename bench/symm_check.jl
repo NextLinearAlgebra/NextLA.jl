@@ -2,7 +2,11 @@
 # with local memory. Run before timing a change to the kernel (symm_tune.sbatch
 # does): any failure exits 1.
 #
-#   julia --project=bench bench/symm_check.jl
+#   julia --project=bench bench/symm_check.jl        (GPU node: CPU and GPU)
+#   SYMM_CHECK_CPU=1 julia --project=. bench/symm_check.jl   (log-in node: CPU only)
+#
+# Do not load CUDA on a log-in node: CUDA.jl precompiled there, with no driver,
+# finds no CUDA runtime afterwards on the GPU nodes that share ~/.julia.
 #
 # CPU: every element type, side, uplo, regs = 2/4/8 and split = 1/2/3/7 (uneven
 # last slices, more slices than tiles), on sizes that do not fit the tiles, with
@@ -10,7 +14,9 @@
 # GPU, when CUDA works: a count of the local-memory loads in the FP32 kernels'
 # PTX (ld.shared.v4 = 128-bit loads), then the default plan and forced
 # regs/split on the same kind of cases.
-using NextLA, LinearAlgebra, Random, CUDA
+using NextLA, LinearAlgebra, Random
+const CPU_ONLY = get(ENV, "SYMM_CHECK_CPU", "") == "1"
+CPU_ONLY || using CUDA
 
 const RNG = MersenneTwister(3)
 fails = String[]
@@ -54,39 +60,8 @@ for side in ('L', 'R'), P in (1, 3), R in (4, 8)
 end
 println("  passed ", passed[], ", failed ", length(fails))
 
-if CUDA.functional()
-    println("GPU: ", CUDA.name(CUDA.device()))
-    # First, before any check compiles these kernels: @device_code_ptx sees only
-    # what it compiles. Local-memory loads in the PTX of the FP32 kernels, per regs.
-    for R in (2, 4, 8)
-        A = CUDA.rand(Float32, 512, 512); B = CUDA.rand(Float32, 512, 512); C = similar(B)
-        io = IOBuffer()
-        CUDA.@device_code_ptx io = io NextLA.SYMM_KERNEL!('L', 'L', 1f0, A, B, 0f0, C; regs = R, split = 1)
-        ptx = String(take!(io))
-        cnt(pat) = count(pat, ptx)
-        println("  PTX regs=$R: ld.shared.f32 ", cnt(r"ld\.shared\.f32"),
-                "  ld.shared.v2.f32 ", cnt(r"ld\.shared\.v2\.f32"),
-                "  ld.shared.v4.f32 ", cnt(r"ld\.shared\.v4\.f32"),
-                "  st.shared ", cnt(r"st\.shared"), "  fma.rn.f32 ", cnt(r"fma\.rn\.f32"),
-                "  bytes ", length(ptx))
-    end
-    n0 = passed[]
-    tocu(x) = CuArray(x)
-    for T in (Float32, Float64, ComplexF32), side in ('L', 'R'), uplo in ('L', 'U')
-        for (m, n) in ((37, 150), (300, 17), (700, 33), (1000, 1000), (2100, 256))
-            sm, sn = side == 'L' ? (m, n) : (n, m)
-            check(tocu, T, side, uplo, sm, sn)                       # default plan
-        end
-        for R in (2, 4, 8), P in (1, 3)
-            R == 8 && sizeof(T) > 8 && continue
-            check(tocu, T, side, uplo, 300, 129; regs = R, split = P)
-        end
-    end
-    for side in ('L', 'R')
-        check(tocu, Float32, side, 'L', 700, 300; beta0 = true)
-        check(tocu, Float16, side, 'U', 700, 256)
-    end
-    println("  passed ", passed[] - n0)
+if !CPU_ONLY && CUDA.functional()
+    include(joinpath(@__DIR__, "symm_check_gpu.jl"))
 end
 
 if isempty(fails)
