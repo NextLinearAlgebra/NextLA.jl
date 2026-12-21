@@ -286,6 +286,16 @@ function _symm_plan(backend, ::Type{T}, m::Int, n::Int, k::Int) where {T}
     return (2, _symm_split(m, n, k, 2))
 end
 
+# Registers per work-item to compile the kernel for, or nothing for the
+# compiler's choice. At R = 8, FP32, ptxas takes 156: one workgroup of 256 per
+# SM (65536 registers); at 128, two fit. Used where the backend can set it
+# (ext/cuda/symm_kernel.jl).
+_symm_maxregs(::Type{T}, R::Int) where {T} = R == 8 && sizeof(T) <= 4 ? 128 : nothing
+
+# Launches the KernelAbstractions kernel obj. A backend that can bound the
+# registers of a kernel adds a method (ext/cuda/symm_kernel.jl).
+_symm_run!(obj, maxregs, args...; ndrange) = obj(args...; ndrange)
+
 function _symm_launch!(side::Char, uplo::Char, alpha, A, B, beta, C, m::Int, n::Int,
                        ::Type{TAcc}, r::Val{R}, P::Int) where {TAcc, R}
     S = R * SYMM_WG
@@ -300,7 +310,7 @@ function _symm_launch!(side::Char, uplo::Char, alpha, A, B, beta, C, m::Int, n::
     W = split ? KernelAbstractions.allocate(backend, TAcc, cld(m, S) * S, n, P) : nothing
     # side and uplo are Vals so that each case compiles its own kernel, without the
     # loads and branches of the others.
-    symm_kernel!(backend, (SYMM_WG, SYMM_WG))(
+    _symm_run!(symm_kernel!(backend, (SYMM_WG, SYMM_WG)), _symm_maxregs(TAcc, R),
         C, W, A, B, m, k, n, tps, TAcc, TAcc(alpha), TAcc(beta),
         Val(side == 'L'), Val(uplo == 'L'), r, Val(split);
         ndrange = (cld(m, S) * SYMM_WG, cld(n, S) * P * SYMM_WG))

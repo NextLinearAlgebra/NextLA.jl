@@ -25,3 +25,23 @@ end
     unsafe_store!(p, (VecElement(v[1]), VecElement(v[2]), VecElement(v[3]), VecElement(v[4])), 1, Val(16))
     return nothing
 end
+
+# The launch of CUDA.jl's KernelAbstractions backend (CUDAKernels.jl), for a
+# statically sized workgroup, with two additions: maxregs, which CUDA.jl's KA
+# launch cannot pass, and always_inline, so the kernel's helpers do not stay
+# calls that take their arguments through local memory.
+function NextLA._symm_run!(obj::NextLA.KernelAbstractions.Kernel{CUDA.CUDABackend}, maxregs,
+                           args...; ndrange)
+    KA = NextLA.KernelAbstractions
+    ndrange, workgroupsize, iterspace, dynamic = KA.launch_config(obj, ndrange, nothing)
+    ctx = KA.mkcontext(obj, ndrange, iterspace)
+    maxthreads = prod(KA.get(KA.workgroupsize(obj)))
+    kernel = maxregs === nothing ?
+        (@cuda launch=false always_inline=true maxthreads=maxthreads obj.f(ctx, args...)) :
+        (@cuda launch=false always_inline=true maxthreads=maxthreads maxregs=maxregs obj.f(ctx, args...))
+    blocks = length(KA.blocks(iterspace))
+    threads = length(KA.workitems(iterspace))
+    blocks == 0 && return nothing
+    kernel(ctx, args...; threads, blocks)
+    return nothing
+end
