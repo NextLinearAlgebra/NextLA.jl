@@ -11,6 +11,8 @@
 #   BENCH_BCOLS       B's other dimension k: a number, or n for square B   (n)
 #                     side L: B is n×k;  side R: B is k×n
 #   BENCH_SECONDS     sampling time per row    (1.0)
+#   BENCH_REGS        also time SYMM_KERNEL! with regs forced to each of these,
+#                     as rows "NextLA regs=R"   (none)   e.g. 2,4,8
 #   BENCH_CSV         output file              (bench/results/symm_<time>.csv)
 #
 # Cases too big for the GPU's free memory are skipped (e.g. Float64, square B, n = 32768 on 48 GB).
@@ -24,6 +26,7 @@ const TYPES      = [getfield(Base, Symbol(t)) for t in _list("BENCH_TYPES", "Flo
 const SIDES      = first.(_list("BENCH_SIDES", "L,R"))
 const BCOLS      = _list("BENCH_BCOLS", "n")
 const SECONDS    = parse(Float64, get(ENV, "BENCH_SECONDS", "1.0"))
+const REGS       = isempty(get(ENV, "BENCH_REGS", "")) ? Int[] : parse.(Int, _list("BENCH_REGS", ""))
 const CSV        = get(ENV, "BENCH_CSV") do
     joinpath(@__DIR__, "results", "symm_$(format(now(), "yyyymmdd_HHMMSS")).csv")
 end
@@ -112,9 +115,13 @@ function run_case(io, ::Type{T}, side, n, k) where {T}
     cases = has_cublas_symm(T) ?
         Any[("cuBLAS SYMM", () -> CUDA.CUBLAS.symm!(side, uplo, α, A, B, β, C)), nextla, gemm] :
         Any[("cuBLAS GEMM f32acc", () -> gemm_ex!(Float32, X, Y, C)), nextla, gemm]
+    for R in REGS
+        push!(cases, ("NextLA regs=$R", () -> NextLA.SYMM_KERNEL!(side, uplo, α, A, B, β, C; regs=R)))
+    end
     basename = cases[1][1]
 
-    @printf("\n%s  side=%s  n=%d  B=%d×%d\n", T, side, n, bdims...)
+    @printf("\n%s  side=%s  n=%d  B=%d×%d  (default regs = %d)\n", T, side, n, bdims...,
+            NextLA._symm_regs(CUDA.CUDABackend(), T, bdims...))
     @printf("  %-22s %12s %12s %10s %12s %9s\n",
             "routine", "min ms", "median ms", "GFLOP/s", "vs baseline", "rel err")
     flops = 2.0 * n^2 * k
