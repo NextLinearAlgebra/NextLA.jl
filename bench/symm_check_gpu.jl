@@ -13,6 +13,7 @@ for R in (2, 4, 8)
             "  ld.shared.v2.f32 ", cnt(r"ld\.shared\.v2\.f32"),
             "  ld.shared.v4.f32 ", cnt(r"ld\.shared\.v4\.f32"),
             "  st.shared ", cnt(r"st\.shared"), "  fma.rn.f32 ", cnt(r"fma\.rn\.f32"),
+            "  ld/st.local (spills) ", cnt(r"ld\.local"), "/", cnt(r"st\.local"),
             "  bytes ", length(ptx))
 end
 n0 = passed[]
