@@ -15,6 +15,22 @@ for R in (2, 4, 8)
             "  st.shared ", cnt(r"st\.shared"), "  fma.rn.f32 ", cnt(r"fma\.rn\.f32"),
             "  ld/st.local (spills) ", cnt(r"ld\.local"), "/", cnt(r"st\.local"),
             "  bytes ", length(ptx))
+    # Registers, spills and local memory per kernel, from ptxas (as CUDA.jl's
+    # own compile would see them); skipped if CUDA_Compiler_jll is not at hand.
+    try
+        jll = only(filter(m -> nameof(m) == :CUDA_Compiler_jll, Base.loaded_modules_array()))
+        cap = CUDA.capability(CUDA.device())
+        f = tempname() * ".ptx"
+        write(f, ptx)
+        info = read(pipeline(`$(jll.ptxas()) -arch=sm_$(cap.major)$(cap.minor) -v $f -o /dev/null`;
+                             stderr = stdout), String)
+        rm(f; force = true)
+        for l in split(info, '\n')
+            occursin(r"registers|spill", l) && println("      ptxas: ", strip(l))
+        end
+    catch e
+        println("      ptxas: unavailable (", sprint(showerror, e)[1:min(end, 80)], ")")
+    end
 end
 n0 = passed[]
 tocu(x) = CuArray(x)
