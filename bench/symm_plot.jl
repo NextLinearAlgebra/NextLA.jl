@@ -5,6 +5,7 @@
 #   julia bench/symm_plot.jl bench/results/symm_<time>.csv [out.svg] [gpu label]
 #
 #   PLOT_TYPE      element type to plot: Float16, Float32 or Float64   (Float32)
+#   PLOT_VALUES    1: print each bar's value on it   (off: hover for it)
 #   PLOT_BASELINE  routine to divide by   (cuBLAS SYMM if the CSV has it for PLOT_TYPE,
 #                  else cuBLAS GEMM f32acc, as for Float16, else cuBLAS GEMM)
 #
@@ -16,6 +17,7 @@ const GPU     = length(ARGS) >= 3 ? ARGS[3] : "NVIDIA"
 const TYPE    = get(ENV, "PLOT_TYPE", "Float32")
 const RECT_K  = parse(Int, get(ENV, "PLOT_RECT_K", "256"))
 const GREEN   = "#76b900"
+const VALUES  = get(ENV, "PLOT_VALUES", "") == "1"    # a number on each bar
 
 lines = readlines(CSVFILE)
 hdr = split(lines[1], ',')
@@ -74,14 +76,16 @@ line(x1, y1, x2, y2; stroke="#999", dash="", w=1) =
 
 p("""<svg xmlns="http://www.w3.org/2000/svg" width="$W" height="$H" viewBox="0 0 $W $H" font-family="Helvetica, Arial, sans-serif">""")
 p("""<rect width="100%" height="100%" fill="white"/>""")
-txt(W / 2, 32, "Runtime Ratio: $(get(BASELABEL, BASE, BASE)) vs. Julia (NextLA) $OP, $(get(TYPELABEL, TYPE, TYPE))";
+txt(W / 2, 32, "Runtime Ratio: $(get(BASELABEL, BASE, BASE)) vs. Julia $OP Implementation ($(get(TYPELABEL, TYPE, TYPE)))";
     size=20, weight="bold")
 txt(W / 2, 56, "(Higher Values Indicate Better Julia Performance)"; size=15, style="italic")
 
 y0 = H_TOP
 for (ci, sh) in enumerate(shapes)
-    txt(W_ROWLBL + (ci - 0.5) * W_PANEL, y0 + 32,
-        sh === :rect ? (OP == "GEMM" ? "rectangle B: n×$RECT_K" : "rectangle B: n×$RECT_K (side L), $RECT_K×n (side R)") : "square B: n×n"; size=15)
+    # B ∈ ℝ^(n×k) (shape), as in the TRSM/TRMM figure
+    sup, word = sh === :rect ? ("n×$RECT_K", "rectangle") : ("n×n", "square")
+    p("""<text x="$(W_ROWLBL + (ci - 0.5) * W_PANEL)" y="$(y0 + 30)" font-size="17" text-anchor="middle" fill="#444"><tspan font-style="italic" font-family="Times New Roman, serif">B</tspan> ∈ ℝ<tspan dy="-8" font-size="12" font-style="italic" font-family="Times New Roman, serif">$sup</tspan><tspan dy="8" font-size="12"> ($word)</tspan></text>""")
+    sh === :rect && OP == "SYMM" && txt(W_ROWLBL + (ci - 0.5) * W_PANEL, y0 + 46, "side R: B is $RECT_K×n"; size=11, fill="#777")
     ci > 1 && line(W_ROWLBL + (ci - 1) * W_PANEL, y0, W_ROWLBL + (ci - 1) * W_PANEL, H - H_LEG; stroke="#bbb")
 end
 line(W_ROWLBL - 10, y0, W_ROWLBL - 10, H - H_LEG; stroke="#bbb")
@@ -117,7 +121,7 @@ for (ri, side) in enumerate(sides)
             if isfinite(v)
                 bad = !(err < tol)
                 p("""<rect x="$(cx - bw / 2)" y="$(ypos(v))" width="$bw" height="$(py1 - ypos(v))" fill="$(bad ? "#bbbbbb" : GREEN)"><title>n=$n: $(round(v; digits=1))%  (rel err $(round(err; sigdigits=2)))</title></rect>""")
-                txt(cx, ypos(v) - 4, string(round(Int, v)); size=10, fill="#444")
+                VALUES && txt(cx, ypos(v) - 4, string(round(Int, v)); size=10, fill="#444")
                 bad && txt(cx, ypos(v) - 16, "wrong"; size=10, fill="#c00")
             else
                 txt(cx, py1 - 6, "–"; size=12, fill="#999")
