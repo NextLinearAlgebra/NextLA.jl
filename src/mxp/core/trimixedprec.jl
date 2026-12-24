@@ -1,13 +1,9 @@
 """
-    TriMixedPrec{T_Base<:AbstractFloat} <: AbstractMixedPrec{T_Base}
+    TriMixedPrec{T_Base} <: AbstractMixedPrec{T_Base}
 
-A hierarchical, recursive mixed-precision data structure that maps to triangular matrices. It
-partitions the matrix into two recursive diagonal blocks (`A11`, `A22`) and a single dense
-off-diagonal block (`OffDiag`), placed by its `uplo` character ('U' for upper, 'L' for lower).
-A node holds either `A11`, `A22` and `OffDiag`, or a leaf block `Base`, never both. Every
-stored block carries a `Float32` scale factor, 1 when it is unscaled. The struct is mutable so
-that a block an update takes past `floatmax` of its type can be stored back with a larger
-scale.
+A hierarchical, recursive mixed-precision data structure that maps to triangular matrices.
+It partitions the matrix into two recursive diagonal blocks (`A11`, `A22`) and a single dense 
+off-diagonal block (`OffDiag`), structured according to its `uplo` ('U' for upper, 'L' for lower) character.
 """
 mutable struct TriMixedPrec{T_Base<:AbstractFloat} <: AbstractMixedPrec{T_Base}
     A11::Union{TriMixedPrec{T_Base}, Nothing}
@@ -21,38 +17,18 @@ mutable struct TriMixedPrec{T_Base<:AbstractFloat} <: AbstractMixedPrec{T_Base}
 end
 
 """
-    TriMixedPrec(A::AbstractMatrix, uplo::Char; precisions::Vector{DataType}) -> TriMixedPrec
+    TriMixedPrec(A::AbstractMatrix, uplo::Char; precisions::Vector{DataType})
 
-Constructs a `TriMixedPrec` representation of the triangular matrix `A`.
+Builds the recursive block form of the triangular matrix `A` (`uplo` `'L'` or `'U'`), with `precisions` per level as
+for `SymmMixedPrec` (leaves in `precisions[end]`). Indexing `A[i, j]` returns zero outside the `uplo` triangle.
 
-The matrix is partitioned using a base-2 recursive splitting scheme, as for `FullMixedPrec`.
-Each level stores the off-diagonal block of the `uplo` triangle in `precisions[1]` and
-recurses on `A11` and `A22` with the rest. The recursion stops when one precision remains or
-the block is 1×1; that block's `uplo` triangle is stored in `precisions[end]`, which is
-also `T_Base`, with zeros in the other half.
-Only the `uplo` triangle of `A` is read back; the other triangle reads as zero. Every block
-is a copy, so later changes to `A` do not show through.
+A block whose largest magnitude exceeds the largest value of its type is stored divided by a `Float32` scale
+(`Base_scale` / `OffDiag_scale`), so that block holds value / scale; the scale of the other blocks is 1. The scale
+is chosen once, here.
+`precisions` may hold `Float8_E5M2`, `BFloat16`, `Float16`, `Float32` and `Float64`. Any other type, leaves that are
+not `Float32` or `Float64`, or NaN or Inf in the stored part throw an `ArgumentError`.
 
-`precisions` may contain `Float8_E5M2` (q52), `BFloat16`, `Float16`, `Float32` and `Float64`.
-The last, `precisions[end]`, must be `Float32` or `Float64`, which have the range of the scale
-factors. A block whose largest magnitude exceeds `floatmax` of its storage type is divided by
-a `Float32` scale factor and stored with it. A block whose largest magnitude exceeds
-`floatmax(Float32) * floatmax` of its storage type cannot be represented and throws an
-`ArgumentError`. `A` must be square, non-empty and finite, and `uplo` must be 'L' or 'U'.
-
-# Examples
-```jldoctest
-using NextLA, NextLA.MixedPrecision, LinearAlgebra
-
-A = rand(1024, 1024)
-
-M = TriMixedPrec(A, 'L'; precisions = DataType[Float32, Float64])  # reads tril(A) only
-isapprox(reconstruct_matrix(M), tril(A); rtol = 1e-5)
-
-# output
-
-true
-```
+The input is copied; it is not changed.
 """
 function TriMixedPrec(
     A::AbstractMatrix,
@@ -60,8 +36,8 @@ function TriMixedPrec(
     precisions::Vector{DataType}
 )
     _check_mixedprec_args(A, precisions)
-    uplo = uppercase(uplo)   # flags in either case, as BLAS and LAPACK take them
-    uplo in ('L', 'U') || throw(ArgumentError("uplo must be 'L' or 'U'"))
+    uplo = uppercase(uplo)
+    LinearAlgebra.BLAS.chkuplo(uplo)
     return _triangular_mixedprec(TriMixedPrec, A, uplo, precisions)
 end
 
@@ -79,67 +55,38 @@ Base.@propagate_inbounds function Base.getindex(A::TriMixedPrec{T_Base}, i::Int,
 end
 
 """
-    reconstruct_matrix(A::TriMixedPrec{T_Base}) -> AbstractMatrix{T_Base}
+    TriMixedPrec(A::SymmMixedPrec{T_Base})
 
-Copies the triangular mixed-precision matrix back into one dense array with element type
-`T_Base`, of the same array type as the stored blocks, with each block's scale applied and
-zeros in the other triangle.
-"""
-function reconstruct_matrix(A::TriMixedPrec{T_Base}) where {T_Base}
-    B = A.Base !== nothing ? A.Base : A.OffDiag
-    return _reconstruct!(similar(B, T_Base, A.n, A.n), A)
-end
-
-function _reconstruct!(C::AbstractMatrix, A::TriMixedPrec{T_Base}) where {T_Base}
-    if A.Base !== nothing
-        # The triangle test is part of the one fused broadcast (see symmmixedprec.jl).
-        r, lower = 1:size(C, 1), A.uplo == 'L'
-        C .= ifelse.(ifelse.(lower, r .>= r', r .<= r'), T_Base.(A.Base .* T_Base(A.Base_scale)), zero(T_Base))
-        return C
-    end
-    mid, n = size(A.A11, 1), A.n
-    @inbounds _reconstruct!(view(C, 1:mid, 1:mid), A.A11)
-    @inbounds _reconstruct!(view(C, mid+1:n, mid+1:n), A.A22)
-    if A.uplo == 'L'
-        @inbounds @views C[mid+1:n, 1:mid] .= T_Base.(A.OffDiag .* T_Base(A.OffDiag_scale))
-        @inbounds @views C[1:mid, mid+1:n] .= zero(T_Base)
-    else
-        @inbounds @views C[1:mid, mid+1:n] .= T_Base.(A.OffDiag .* T_Base(A.OffDiag_scale))
-        @inbounds @views C[mid+1:n, 1:mid] .= zero(T_Base)
-    end
-    return C
-end
-
-"""
-    TriMixedPrec(A::SymmMixedPrec{T_Base}) -> TriMixedPrec{T_Base}
-
-Builds a `TriMixedPrec` over the same stored blocks as `A`, without copying them. The result
-reads only the `uplo` triangle, so a `SymmMixedPrec` factored in place can be used as its
-triangular factor.
-
-The blocks are shared but each block's scale factor is copied when the result is built. Build
-it after the last in-place update of `A` (`potrf_recursive!`, `recsyrk!`): an update can store
-a block with a larger scale, and a result built before it reads the new values with the old
-scale.
-
-# Examples
-```jldoctest
-using NextLA, NextLA.MixedPrecision, LinearAlgebra
-
-A = rand(1024, 1024)
-S = A + A'
-
-M = SymmMixedPrec(S, 'L'; precisions = DataType[Float32, Float64])
-reconstruct_matrix(TriMixedPrec(M)) == tril(reconstruct_matrix(M))
-
-# output
-
-true
-```
+Dynamically converts an existing `SymmMixedPrec` matrix structure into a `TriMixedPrec` format.
 """
 function TriMixedPrec(A::SymmMixedPrec{T_Base}) where {T_Base}
     A.Base !== nothing &&
         return TriMixedPrec{T_Base}(nothing, nothing, nothing, 1f0, A.Base_scale, A.Base, A.uplo, A.n)
     return TriMixedPrec{T_Base}(TriMixedPrec(A.A11), TriMixedPrec(A.A22), A.OffDiag,
                                 A.OffDiag_scale, 1f0, nothing, A.uplo, A.n)
+end
+
+"""
+    reconstruct_matrix(A::TriMixedPrec{T_Base}) -> T_Base matrix
+
+The triangular matrix `A` holds, as one dense `T_Base` matrix on `A`'s device: every block times its scale, the
+stored triangle (`A.uplo`) filled and the other triangle zero. (vicki-clean, from live, item 8; `T_Base` as fix E.)
+"""
+function reconstruct_matrix(A::TriMixedPrec{T_Base}) where {T_Base}
+    B = A.Base !== nothing ? A.Base : A.OffDiag
+    C = _reconstruct!(similar(B, T_Base, A.n, A.n), A)
+    return A.uplo == 'L' ? tril!(C) : triu!(C)
+end
+
+function _reconstruct!(C::AbstractMatrix, A::TriMixedPrec{T_Base}) where {T_Base}
+    if A.Base !== nothing
+        C .= T_Base.(A.Base .* T_Base(A.Base_scale))
+        return C
+    end
+    mid, n = size(A.A11, 1), A.n
+    @inbounds _reconstruct!(view(C, 1:mid, 1:mid), A.A11)
+    @inbounds _reconstruct!(view(C, mid+1:n, mid+1:n), A.A22)
+    offdiag = A.uplo == 'L' ? view(C, mid+1:n, 1:mid) : view(C, 1:mid, mid+1:n)
+    offdiag .= T_Base.(A.OffDiag .* T_Base(A.OffDiag_scale))
+    return C
 end

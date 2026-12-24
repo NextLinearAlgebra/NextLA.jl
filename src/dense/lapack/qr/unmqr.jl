@@ -50,11 +50,9 @@ This is a core computational routine for applying orthogonal transformations
 from QR factorizations. It is typically called by higher-level interfaces.
 """
 function unmqr!(side::Char, trans::Char, m::Integer, n::Integer, k::Integer, ib::Integer, A::AbstractMatrix{T}, lda::Integer, T_matrix::AbstractMatrix{T}, C::AbstractMatrix{T}, work::AbstractMatrix{T}) where {T}
-    side, trans = uppercase(side), uppercase(trans)   # flags in either case, as BLAS and LAPACK take them
+    side, trans = uppercase(side), uppercase(trans)
     # Input validation with descriptive error messages
-    if side != 'L' && side != 'R'
-        throw(ArgumentError("side must be 'L' or 'R', got '$side'"))
-    end
+    LinearAlgebra.LAPACK.chkside(side)
 
     if side == 'L'
         nq = m  # Order of Q when applied from left
@@ -64,9 +62,7 @@ function unmqr!(side::Char, trans::Char, m::Integer, n::Integer, k::Integer, ib:
         nw = m  # Width for workspace
     end
 
-    if trans != 'N' && trans != 'C' && trans != 'T'
-        throw(ArgumentError("trans must be 'N', 'C', or 'T', got '$trans'"))
-    end
+    LinearAlgebra.LAPACK.chktrans(trans)
 
     if m < 0
         throw(ArgumentError("m must be non-negative, got $m"))
@@ -204,7 +200,7 @@ true
 """
 function unmqr!(side::Char, trans::Char, A::AbstractMatrix{T}, T_matrix::AbstractMatrix{T}, 
                C::AbstractMatrix{T}) where {T}
-    side, trans = uppercase(side), uppercase(trans)   # flags in either case, as BLAS and LAPACK take them
+    side, trans = uppercase(side), uppercase(trans)
     m, n = size(C)
     ib, k = size(T_matrix)
 

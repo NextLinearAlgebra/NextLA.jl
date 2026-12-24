@@ -206,8 +206,7 @@ This is the core computational routine for forming block reflector coefficients.
 The matrix T enables efficient application of multiple reflectors simultaneously.
 """
 function larft!(direct::Char, storev::Char, n::Integer, k::Integer, V::AbstractMatrix{T}, tau::AbstractVector{T}, T_mat::AbstractMatrix{T}) where {T}
-    direct, storev = uppercase(direct), uppercase(storev)   # flags in either case, as BLAS and LAPACK take them
-    # Checked: the kernel reads any direct but 'F' as 'B' and any storev but 'C' as 'R'.
+    direct, storev = uppercase(direct), uppercase(storev)
     direct in ('F', 'B') || throw(ArgumentError("direct must be 'F' or 'B', got '$direct'"))
     storev in ('C', 'R') || throw(ArgumentError("storev must be 'C' or 'R', got '$storev'"))
     if n == 0
@@ -276,7 +275,7 @@ true
 ```
 """
 function larft!(direct::Char, storev::Char, V::AbstractMatrix{T}, tau::AbstractVector{T}, T_mat::AbstractMatrix{T}) where {T}
-    direct, storev = uppercase(direct), uppercase(storev)   # flags in either case, as BLAS and LAPACK take them
+    direct, storev = uppercase(direct), uppercase(storev)
     direct in ('F', 'B') || throw(ArgumentError("direct must be 'F' or 'B', got '$direct'"))
     storev in ('C', 'R') || throw(ArgumentError("storev must be 'C' or 'R', got '$storev'"))
     # Determine dimensions based on storage format

@@ -1,4 +1,4 @@
-_norm_mixedprec_block(X) = sizeof(eltype(X)) < 4 ? sqrt(sum(x -> Float64(x)^2, X)) : norm(X)
+_norm_mixedprec_block(X) = eltype(X) == Float64 ? norm(X) : sqrt(sum(x -> Float64(x)^2, X))
 
 """
     adaptive_precisions(A, U=DataType[Float32, Float64], n_min=4, epsilon=1e-8;
@@ -11,8 +11,8 @@ triangle is read, and 'F' for a full one.
 
 `A` is split as those containers split it. At level `k`, counted from 0 at the top, `E_k` is
 the largest Frobenius norm of the level's off-diagonal blocks -- the `uplo` one, or both for
-'F' -- relative to the norm of the part of `A` that is read, both taken in `Float64` for a
-16- or 8-bit `A` so they neither overflow nor underflow, and the target unit roundoff is
+'F' -- relative to the norm of the part of `A` that is read, both taken in `Float64`
+so that those of a narrower `A` neither overflow nor underflow, and the target unit roundoff is
 `epsilon / (2^((k+1)/2) * E_k)`. The level gets the coarsest type, no finer than the leaves',
 whose unit roundoff `eps(T)/2` does not exceed the target, or the leaves' type if none does.
 Splitting stops before any block would have fewer than `n_min` rows on either side, and the
@@ -23,12 +23,10 @@ range of `Float32`, so a `Float32` matrix gets `Float32` leaves with the default
 uses a type finer than the leaves', since `A` has no digits for it. When `eltype(A)` is not a
 floating-point type or no type in `U` qualifies, the leaves get the finest type in `U`.
 
-`U` may list `Float8_E5M2` (q52), `BFloat16`, `Float16`, `Float32` and `Float64`, in any
-order. The part of `A` that is read must be finite and not zero, `A` square and non-empty,
+`U` may list `Float8_E5M2`, `BFloat16`, `Float16`, `Float32` and `Float64`, in any order.
+The part of `A` that is read must be finite and not zero, `A` square and non-empty,
 `uplo` 'L', 'U' or 'F', `U` non-empty, `n_min` at least 1 and `epsilon` positive; a non-square
-`A` throws `DimensionMismatch` and any other violation an `ArgumentError`. The result builds a
-container only when its last type meets the containers' leaf rule, `Float32` or `Float64`,
-which it does whenever `U` holds one of them.
+`A` throws `DimensionMismatch` and any other violation an `ArgumentError`.
 
 # Examples
 ```jldoctest
@@ -53,10 +51,9 @@ function adaptive_precisions(
     epsilon::Real=1e-8;
     uplo::Char='L'
 )
-    n = size(A, 1)
-    n == size(A, 2) || throw(DimensionMismatch("A must be square"))
+    n = checksquare(A)
     isempty(A) && throw(ArgumentError("A must not be empty"))
-    uplo = uppercase(uplo)   # flags in either case, as BLAS and LAPACK take them
+    uplo = uppercase(uplo)
     uplo in ('L', 'U', 'F') || throw(ArgumentError("uplo must be 'L', 'U' or 'F'"))
     isempty(U) && throw(ArgumentError("U must not be empty"))
     all(_is_block_precision, U) ||
@@ -70,31 +67,21 @@ function adaptive_precisions(
     types = types[1:something(i_leaf, end)]
 
     level_norms = Float64[]
-    norm_A = 0.0
     blocks = [1:n]
     while all(r -> length(r) >= 2 && length(r) - _rec_split(length(r)) >= n_min, blocks)
-        next = UnitRange{Int}[]
-        level_norm = 0.0
+        next, offdiag = UnitRange{Int}[], Float64[]
         for r in blocks
             mid = _rec_split(length(r))
             top, bottom = r[1:mid], r[mid+1:end]
-            if uplo != 'U'
-                b = _norm_mixedprec_block(view(A, bottom, top))
-                level_norm, norm_A = max(level_norm, b), hypot(norm_A, b)
-            end
-            if uplo != 'L'
-                b = _norm_mixedprec_block(view(A, top, bottom))
-                level_norm, norm_A = max(level_norm, b), hypot(norm_A, b)
-            end
+            uplo != 'U' && push!(offdiag, _norm_mixedprec_block(view(A, bottom, top)))
+            uplo != 'L' && push!(offdiag, _norm_mixedprec_block(view(A, top, bottom)))
             push!(next, top, bottom)
         end
-        push!(level_norms, level_norm)
+        push!(level_norms, maximum(offdiag))
         blocks = next
     end
-    for r in blocks
-        leaf = view(A, r, r)
-        norm_A = hypot(norm_A, _norm_mixedprec_block(uplo == 'L' ? tril!(copy(leaf)) : uplo == 'U' ? triu!(copy(leaf)) : leaf))
-    end
+    whole = view(A, :, :)
+    norm_A = _norm_mixedprec_block(uplo == 'L' ? tril!(copy(whole)) : uplo == 'U' ? triu!(copy(whole)) : whole)
     isfinite(norm_A) || throw(ArgumentError("A must be finite"))
     iszero(norm_A) && throw(ArgumentError("A must not be zero"))
 

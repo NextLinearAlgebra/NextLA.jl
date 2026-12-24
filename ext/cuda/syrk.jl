@@ -1,50 +1,78 @@
-# Symmetric rank-k update on CUDA.
-#
-# Source: origin/pr/19, by Alessandro <axelcar482@gmail.com>, carved out of
-# that branch's monolithic ext/NextLACUDAExt.jl into this repo's per-backend
-# ext layout. Only the @warn wording differs, for the reason in
-# src/dense/blas/syrk/syrk.jl.
-#
-# CUBLAS has no batched SYRK entry point, so both batch layouts loop single
-# syrk! calls rather than dispatching natively. That is a library gap, not an
-# oversight here; see KNOWN_ISSUES.md.
+# ==============================================================================
+# --- SYRK (Symmetric Rank-k Update) ---
+# ==============================================================================
 
-function NextLA.syrk!(uplo::Char,
-                      trans::Char,
-                      alpha,
-                      A::CUDA.StridedCuMatrix{<:Any},
-                      beta,
-                      C::CUDA.StridedCuMatrix{<:Any})
-    uplo, trans = uppercase(uplo), uppercase(trans)   # flags in either case, as BLAS and LAPACK take them
-    trans in ('N', 'T', 'C') || throw(ArgumentError("Unsupported transpose flag `$trans`"))   # the vendor wrapper reads any other as 'T'
-    if _rowstrided(A) || _rowstrided(C)
-        Cc = _contig(C)
-        CUBLAS.syrk!(uplo, trans, alpha, _contig(A), beta, Cc)
-        Cc === C || (C .= Cc)
-        return C
+NextLA.syrk!(uplo::Char, trans::Char, alpha, A::StridedCuVecOrMat{T}, beta, C::StridedCuMatrix{T}) where T =
+    _with_contig(Cc -> CUBLAS.syrk!(uplo, trans, alpha, _contig(A), beta, Cc), C)
+
+"""
+    _syrk_dispatch!(op::Symbol, alpha::Number, A::CUDA.StridedCuArray, B::CUDA.StridedCuArray, beta::Number, C::CUDA.StridedCuArray)
+
+Handles type-conversion and hardware routing for symmetric rank-k updates and general matrix multiplications.
+"""
+function NextLA._syrk_dispatch!(
+    op::Symbol,
+    alpha::Number,
+    A::CUDA.StridedCuArray,
+    B::CUDA.StridedCuArray,
+    beta::Number,
+    C::CUDA.StridedCuArray,
+    uplo::Char='L'
+)
+    TC = eltype(C)
+    TA = eltype(A)
+
+    if op === :SYRK
+        if TA == TC && TC in (Float32, Float64)
+            NextLA.syrk!(uplo, 'N', TC(alpha), A, TC(beta), C)
+
+        else
+            compute_type = promote_type(Float32, TA, TC)
+            A_temp = TA == compute_type ? A : compute_type.(A)
+            C_temp = TC == compute_type ? C : compute_type.(C)
+
+            NextLA.syrk!(
+                uplo, 'N', compute_type(alpha), A_temp,
+                compute_type(beta), C_temp
+            )
+
+            if C !== C_temp
+                copyto!(C, C_temp)
+            end
+        end
+
+    elseif op === :GEMM
+        TB = eltype(B)
+
+        if TA == TB == TC && TC in (Float32, Float64)
+            NextLA.gemm!('N', 'T', TC(alpha), A, B, TC(beta), C)
+
+        elseif TA == Float16 && TB == Float16 &&
+               TC in (Float16, Float32)
+            C_temp = TC == Float16 ? Float32.(C) : C
+            NextLA.gemmEx!(
+                'N', 'T', Float32(alpha), A, B,
+                Float32(beta), C_temp
+            )
+            if C !== C_temp
+                copyto!(C, C_temp)
+            end
+
+        else
+            compute_type = promote_type(Float32, TA, TB, TC)
+            A_temp = TA == compute_type ? A : compute_type.(A)
+            B_temp = TB == compute_type ? B : compute_type.(B)
+            C_temp = TC == compute_type ? C : compute_type.(C)
+
+            NextLA.gemm!(
+                'N', 'T', compute_type(alpha), A_temp, B_temp,
+                compute_type(beta), C_temp
+            )
+
+            if C !== C_temp
+                copyto!(C, C_temp)
+            end
+        end
     end
-    return CUBLAS.syrk!(uplo, trans, alpha, A, beta, C)
-end
-
-function NextLA.syrk_batched!(uplo::Char,
-                              trans::Char,
-                              alpha,
-                              A::AbstractVector{<:CUDA.CuArray{<:Any,2}},
-                              beta,
-                              C::AbstractVector{<:CUDA.CuArray{<:Any,2}})
-    uplo, trans = uppercase(uplo), uppercase(trans)   # flags in either case, as BLAS and LAPACK take them
-    @warn "syrk_batched! has no native batched SYRK here; looping syrk!" backend = "CUDA" layout = :pointer
-    return NextLA._syrk_batched_fallback!(uplo, trans, alpha, A, beta, C)
-end
-
-function NextLA.syrk_batched!(uplo::Char,
-                              trans::Char,
-                              alpha,
-                              A::CUDA.StridedCuArray{<:Any,3},
-                              beta,
-                              C::CUDA.StridedCuArray{<:Any,3})
-    uplo, trans = uppercase(uplo), uppercase(trans)   # flags in either case, as BLAS and LAPACK take them
-    @warn "syrk_batched! has no native batched SYRK here; looping syrk!" backend = "CUDA" layout = :strided
-    return NextLA._syrk_batched_fallback!(uplo, trans, alpha, A, beta, C)
 end
 

@@ -1,13 +1,9 @@
 module NextLAoneAPIExt
 
-using NextLA
-using oneAPI
-using LinearAlgebra
+using NextLA: NextLA
+using oneAPI: oneAPI, oneMKL
+using LinearAlgebra: Transpose
 
-include("oneapi/common.jl")
 include("oneapi/gemm.jl")
-include("oneapi/potrf.jl")
-include("oneapi/syrk.jl")
-include("oneapi/trsm.jl")
 
 end

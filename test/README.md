@@ -35,7 +35,7 @@ nlatest                                   # every test on every working backend
 nlatest --list                            # lists the tests; × = failed last time
 nlatest mxp                               # every mixed-precision test
 nlatest dense/lapack/qr                   # every QR test
-nlatest mxp/blas/trsm/rectrxm_mixed       # the mixed-precision TRSM test
+nlatest mxp/blas/trsm/trxm_recursive_mxp       # the mixed-precision TRSM test
 nlatest dense/lapack/qr/geqrt mxp/core    # the geqrt test and the container tests
 nlatest '!mxp'                            # everything except mxp
 ```
@@ -47,18 +47,22 @@ you can rerun just the tests it marks.
 ### GPU backends
 
 Each test runs on the CPU and on each GPU backend that is installed in the
-test environment and working (CUDA, AMDGPU, oneAPI, Metal), except where a
-routine exists only for some backends: then its test runs only there, e.g. the
-blocked Cholesky of `dense/lapack/cholesky/potrf_blocked` on GPUs only. No
-GPU package is a test dependency, so a plain run installs none and runs on the
-CPU. To test on a GPU, add its package to the test environment once, using:
+test environment and working (CUDA, AMDGPU, oneAPI), except where a routine
+exists only for some backends: then its test runs only there. `gemm!`,
+`gemmEx!`, `syrk!`, `trsm!`, `trmm!`, `potrf!` and the unpivoted leaf LU have no
+CPU methods, so they and the routines that call them (`gemm_recursive!`, `syrk_recursive!`,
+`trxm_recursive!`, `potrf_recursive!`, `lu_recursive!`, and their `_mxp!` forms) are
+tested on GPUs only; `BLAS_ON_CPU` in `test/setup/gpu_backends.jl` turns the CPU
+on for all of them. No GPU package is a test dependency, so a plain run installs
+none and runs on the CPU. To test on a GPU, add its package to the test
+environment once, using:
 
 ```bash
-julia --project=test -e 'using Pkg; Pkg.add("CUDA")'    # or AMDGPU, oneAPI, Metal
+julia --project=test -e 'using Pkg; Pkg.add("CUDA")'    # or AMDGPU, oneAPI
 ```
 
 To choose the backends, add `--backends` (comma-separated: `CPU`, `CUDA`,
-`AMDGPU`, `oneAPI`, `Metal`):
+`AMDGPU`, `oneAPI`):
 
 ```bash
 nlatest --backends=CUDA          # every test, CUDA only
@@ -110,7 +114,7 @@ nlatest --quickfail                         # stops the whole run at first failu
 nlatest --failfast                          # stops a failing test at first failure
 nlatest --verbose                           # more output (start and set-up times)
 nlatest --gpu-debug                         # say why a GPU backend was skipped
-nlatest --no-float64 --backends=CUDA        # a GPU without Float64, as Metal
+nlatest --no-float64 --backends=CUDA        # as a GPU without Float64
 ```
 
 With CUDA, the default number of tests at once is capped by the GPU's free
@@ -161,9 +165,8 @@ can be repeated alone.
 
 - **Types.** Float32, Float64, ComplexF32 and ComplexF64 on every backend, and Float16
   where the routine supports it. Float8 and BFloat16 are not tested for now.
-- **Metal.** Metal has no Float64, so it runs the Float16, Float32 and ComplexF32 tests.
-  `--no-float64` makes every GPU backend run only those types, to check this
-  without a Metal GPU.
+- **GPUs without Float64.** They run the Float16, Float32 and ComplexF32 tests.
+  `--no-float64` makes every GPU backend run only those types.
 - **Accuracy.** The allowed error depends on the precision: about 1e-3 for Float16,
   1e-7 for Float32, 1e-16 for Float64 (complex as its real type), growing with the matrix size.
 - **Inputs.** Test matrices are randomly generated with values between 0 and 1
@@ -174,9 +177,9 @@ can be repeated alone.
 - **Reference.** Results are compared with the exact answer, computed in higher
   precision, or checked the way LAPACK's own tests check them (for example, how well
   L·U rebuilds A).
-- **Threads.** Each test runs with one thread. The routines that split work into
-  concurrent tasks (`recsyrk!`, and the mixed-precision `recgemm!`, `recsyrk!` and
-  `lu_recursive!`) are checked to give the same result with and without the tasks.
+- **Threads.** Each test runs with one thread. The mixed-precision `gemm_recursive_mxp!` and
+  `syrk_recursive_mxp!`, which split work into concurrent tasks, are checked to give the same
+  result with and without the tasks; the dense `syrk_recursive!` too once the CPU is on.
 - **CI.** Every test runs on Julia 1.10, the latest release and nightly, on Linux, CPU only.
 
 ## Test files
@@ -184,19 +187,18 @@ can be repeated alone.
 ### Dense (`test/dense`)
 
 One test per file, at the same path as the source it tests in `src/dense`,
-e.g. `dense/lapack/qr/geqrt` or `dense/blas/gemm/recgemm`:
+e.g. `dense/lapack/qr/geqrt` or `dense/blas/gemm/gemm_recursive`; `gemmEx`, `syrk` and
+`potrf` test the calls into the GPU libraries in `ext`:
 
 | Folder | Tests |
 |---|---|
 | `dense/core` | `NextLAMatrix` |
-| `dense/blas` | `axpy`, `gerc` |
-| `dense/blas/gemm` | `matmul`, `recgemm`, `gemmEx`, `gemm_types`, `gemm_precision`, `gemm_batched`, `gemm_grouped` |
-| `dense/blas/trsm` | `trsm`, `trmm`, `rectrxm`, `rectrxm_complex`, `rectrxm_float16`, `trsm_batched` |
-| `dense/blas/syrk` | `syrk`, `syrk_kernel`, `recsyrk` |
-| `dense/lapack/lu` | `lu_base`, `lu_pivot`, `lu_tiled`, `reclu` |
-| `dense/lapack/cholesky` | `potrf`, `potrf_kernel`, `potrf_register`, `potrf_blocked`, `recpotrf`, `potrf_batched` |
-| `dense/lapack/qr` | `geqr2`, `geqrt`, `larfg`, `larf`, `larft`, `larfb`, `unmqr`, `tsqrt`, `tsmqr`, `ttqrt`, `ttmqr`, `parfb`, `pamm`, `pemv` |
-| `dense/lapack/rotations` | `lartg` |
+| `dense/blas/gemm` | `matmul`, `gemm_recursive`, `gemmEx` |
+| `dense/blas/trsm` | `trsm`, `trmm`, `trxm_recursive`, `trxm_recursive_complex`, `trxm_recursive_float16` |
+| `dense/blas/syrk` | `syrk`, `syrk_recursive` |
+| `dense/lapack/lu` | `lu_pivot`, `lu_tiled`, `lu_recursive` |
+| `dense/lapack/cholesky` | `potrf`, `potrf_recursive` |
+| `dense/lapack/qr` | `geqr2`, `geqrt`, `larft`, `larfb`, `unmqr`, `tsqrt`, `tsmqr`, `ttqrt`, `ttmqr`, `parfb`, `pamm` |
 
 The helpers every dense test shares (LAPACK references, tolerances, test
 matrices, backend helpers) are in `test/setup/`, loaded by `test/setup/dense.jl`.
@@ -215,11 +217,11 @@ One test per source file, at the same path as the source in `src/mxp`:
 | `mxp/core/blocks` | the argument checks all constructors share, and the block helpers |
 | `mxp/core/adaptive` | `adaptive_precisions` |
 | `mxp/core/quantize` | `quantize`, `dequantize` |
-| `mxp/blas/gemm/recgemm_mixedprec` | `recgemm!` |
-| `mxp/blas/trsm/rectrxm_mixed` | `unified_rectrxm!` with mixed-precision containers |
-| `mxp/blas/syrk/recsyrk_mixedprec` | `recsyrk!` |
-| `mxp/lapack/lu/reclu_mixedprec` | `lu_recursive!` |
-| `mxp/lapack/cholesky/recpotrf_mixedprec` | `potrf_recursive!` |
+| `mxp/blas/gemm/gemm_recursive_mxp` | `gemm_recursive_mxp!` |
+| `mxp/blas/trsm/trxm_recursive_mxp` | `trxm_recursive_mxp!` with mixed-precision containers |
+| `mxp/blas/syrk/syrk_recursive_mxp` | `syrk_recursive_mxp!` |
+| `mxp/lapack/lu/lu_recursive_mxp` | `lu_recursive_mxp!` |
+| `mxp/lapack/cholesky/potrf_recursive_mxp` | `potrf_recursive_mxp!` |
 
 `mxp/core` runs all the container tests, `mxp/blas` the BLAS routines, and so on.
 

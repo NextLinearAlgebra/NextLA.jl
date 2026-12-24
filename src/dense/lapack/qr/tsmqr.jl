@@ -46,16 +46,11 @@ in blocked QR algorithms. The compact WY form enables efficient block updates.
 """
 function tsmqr!(side::Char, trans::Char, m1::Integer, n1::Integer, m2::Integer, n2::Integer, k::Integer, ib::Integer,
     A1::AbstractMatrix{T}, A2::AbstractMatrix{T}, V::AbstractMatrix{T}, T_mat::AbstractMatrix{T}, work::AbstractVector{T}) where {T}
-    side, trans = uppercase(side), uppercase(trans)   # flags in either case, as BLAS and LAPACK take them
+    side, trans = uppercase(side), uppercase(trans)
 
     # Input validation with descriptive error messages
-    if side != 'L' && side != 'R'
-        throw(ArgumentError("side must be 'L' or 'R', got '$side'"))
-    end
-
-    if trans != 'N' && trans != 'C' && trans != 'T'
-        throw(ArgumentError("trans must be 'N', 'C', or 'T', got '$trans'"))
-    end
+    LinearAlgebra.LAPACK.chkside(side)
+    LinearAlgebra.LAPACK.chktrans(trans)
 
     if m1 < 0
         throw(ArgumentError("m1 must be non-negative, got $m1"))
@@ -206,7 +201,7 @@ true
 """
 function tsmqr!(side::Char, trans::Char, A1::AbstractMatrix{T}, A2::AbstractMatrix{T}, 
                V::AbstractMatrix{T}, T_matrix::AbstractMatrix{T}) where {T}
-    side, trans = uppercase(side), uppercase(trans)   # flags in either case, as BLAS and LAPACK take them
+    side, trans = uppercase(side), uppercase(trans)
     m1, n1 = size(A1)
     m2, n2 = size(A2)
     ib, k = size(T_matrix)

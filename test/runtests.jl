@@ -22,10 +22,10 @@ const BACKENDS = let flag = args.custom["backends"]
 end
 const WANTED = isempty(BACKENDS) ? String[] : lowercase.(strip.(split(BACKENDS, ',')))
 # Backend names accepted by --backends; a misspelt name stops the run once.
-const KNOWN_BACKENDS = ["cpu", "cuda", "amdgpu", "oneapi", "metal"]
+const KNOWN_BACKENDS = ["cpu", "cuda", "amdgpu", "oneapi"]
 let unknown = setdiff(WANTED, KNOWN_BACKENDS)
     isempty(unknown) || error("--backends: unknown ", join(unknown, ", "),
-                              "; known: CPU, CUDA, AMDGPU, oneAPI, Metal")
+                              "; known: CPU, CUDA, AMDGPU, oneAPI")
 end
 
 # The run's random seed (new each run, or --seed=<n>); each test seeds Random from it and its name.
@@ -90,7 +90,7 @@ let given = [string(k, "=", v isa Tuple ? join(v, ",") : v) for (k, v) in pairs(
 end
 
 # --failfast: each test file stops at its first failing check (Julia's Test, JULIA_TEST_FAILFAST).
-# --no-float64: every GPU backend behaves as one without Float64 (NEXTLA_TEST_NO_FLOAT64=1, the Metal check).
+# --no-float64: every GPU backend behaves as one without Float64 (NEXTLA_TEST_NO_FLOAT64=1).
 # --gpu-debug: print why a GPU backend was skipped (NEXTLA_GPU_DEBUG=1).
 for (flag, var, val) in (("failfast", "JULIA_TEST_FAILFAST", "true"), ("no-float64", "NEXTLA_TEST_NO_FLOAT64", "1"),
                          ("gpu-debug", "NEXTLA_GPU_DEBUG", "1"))

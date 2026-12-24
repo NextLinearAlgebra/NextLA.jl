@@ -1,13 +1,9 @@
 """
-    FullMixedPrec{T_Base<:AbstractFloat} <: AbstractMixedPrec{T_Base}
+    FullMixedPrec{T_Base} <: AbstractMixedPrec{T_Base}
 
-A hierarchical, recursive mixed-precision data structure that maps to full dense square
-matrices. It recursively partitions a matrix into four sub-blocks (`A11`, `A22`, `A21`,
-`A12`), enabling varying precision levels to be stored dynamically at different depths of the
-recursive hierarchy. A node holds either `A11`, `A22`, `A21` and `A12`, or a leaf block
-`Base`, never both. Every stored block carries a `Float32` scale factor, 1 when it is
-unscaled. The struct is mutable so that a block an update takes past `floatmax` of its type
-can be stored back with a larger scale.
+A hierarchical, recursive mixed-precision data structure that maps to full dense square matrices.
+It recursively partitions a matrix into four sub-blocks (`A11`, `A22`, `A21`, `A12`), enabling 
+varying precision levels to be stored dynamically at different depths of the recursive hierarchy.
 """
 mutable struct FullMixedPrec{T_Base<:AbstractFloat} <: AbstractMixedPrec{T_Base}
     A11::Union{FullMixedPrec{T_Base}, Nothing}
@@ -22,46 +18,25 @@ mutable struct FullMixedPrec{T_Base<:AbstractFloat} <: AbstractMixedPrec{T_Base}
 end
 
 """
-    FullMixedPrec(A::AbstractMatrix; precisions::Vector{DataType}) -> FullMixedPrec
+    FullMixedPrec(A::AbstractMatrix; precisions::Vector{DataType})
 
-Constructs a `FullMixedPrec` representation of the dense square matrix `A`.
+Builds the recursive block form of the square matrix `A`: two diagonal blocks and the two off-diagonal blocks
+`A21`, `A12` at each level, with `precisions` per level as for `SymmMixedPrec` (leaves in `precisions[end]`).
 
-The matrix is partitioned using a base-2 recursive splitting scheme. If the dimension `n` is a
-power of 2, it splits evenly; otherwise, it splits at the largest power of 2 less than `n`.
-Each level stores `A21` and `A12` in `precisions[1]` and recurses on `A11` and `A22` with the
-rest. The recursion stops when one precision remains or the block is 1×1; that block
-is stored in `precisions[end]`, which is also `T_Base`.
+A block whose largest magnitude exceeds the largest value of its type is stored divided by a `Float32` scale
+(`Base_scale` / `A21_scale` / `A12_scale`), so that block holds value / scale; the scale of the other blocks is 1.
+The scale of an off-diagonal block grows when an update or a solve goes past the largest value of its type. The scale
+of a leaf is chosen once, here.
+`precisions` may hold `Float8_E5M2`, `BFloat16`, `Float16`, `Float32` and `Float64`. Any other type, leaves that are
+not `Float32` or `Float64`, or NaN or Inf in the stored part throw an `ArgumentError`.
 
-`precisions` may contain `Float8_E5M2` (q52), `BFloat16`, `Float16`, `Float32` and `Float64`.
-The last, `precisions[end]`, must be `Float32` or `Float64`, which have the range of the scale
-factors. A block whose largest magnitude exceeds `floatmax` of its storage type is divided by
-a `Float32` scale factor and stored with it. A block whose largest magnitude exceeds
-`floatmax(Float32) * floatmax` of its storage type cannot be represented and throws an
-`ArgumentError`. `A` must be square, non-empty and finite.
-
-# Examples
-```jldoctest
-using NextLA, NextLA.MixedPrecision, LinearAlgebra
-
-A = rand(1024, 1024)
-
-M = FullMixedPrec(A; precisions = DataType[Float32, Float64])  # off-diagonal blocks in Float32
-isapprox(reconstruct_matrix(M), A; rtol = 1e-5)
-
-# output
-
-true
-```
+The input is copied; it is not changed.
 """
 function FullMixedPrec(
     A::AbstractMatrix;
     precisions::Vector{DataType}
 )
     _check_mixedprec_args(A, precisions)
-    return _fullmixedprec(A, precisions)
-end
-
-function _fullmixedprec(A::AbstractMatrix, precisions::AbstractVector{DataType})
     n = size(A, 1)
     T_Base = precisions[end]
     if length(precisions) == 1 || n == 1
@@ -69,9 +44,9 @@ function _fullmixedprec(A::AbstractMatrix, precisions::AbstractVector{DataType})
         return FullMixedPrec{T_Base}(nothing, nothing, nothing, nothing, 1f0, 1f0, base_scale, base, n)
     end
     mid = _rec_split(n)
-    remaining_precisions = @view precisions[2:end]
-    A11 = _fullmixedprec(view(A, 1:mid, 1:mid), remaining_precisions)
-    A22 = _fullmixedprec(view(A, mid+1:n, mid+1:n), remaining_precisions)
+    remaining_precisions = precisions[2:end]
+    A11 = FullMixedPrec(view(A, 1:mid, 1:mid); precisions=remaining_precisions)
+    A22 = FullMixedPrec(view(A, mid+1:n, mid+1:n); precisions=remaining_precisions)
     A21, A21_scale = _quantize_mixedprec_block(view(A, mid+1:n, 1:mid), precisions[1])
     A12, A12_scale = _quantize_mixedprec_block(view(A, 1:mid, mid+1:n), precisions[1])
     return FullMixedPrec{T_Base}(A11, A22, A21, A12, A21_scale, A12_scale, 1f0, nothing, n)
@@ -90,26 +65,9 @@ Base.@propagate_inbounds function Base.getindex(A::FullMixedPrec{T_Base}, i::Int
 end
 
 """
-    reconstruct_matrix(A::FullMixedPrec{T_Base}) -> AbstractMatrix{T_Base}
+    reconstruct_matrix(A::FullMixedPrec{T_Base})
 
-Copies the hierarchical mixed-precision matrix back into one dense array with element type
-`T_Base`, of the same array type as the stored blocks, with each block's scale applied. For
-`transpose(A)` or `adjoint(A)` of a container it returns the transpose of that dense array.
-
-# Examples
-```jldoctest
-using NextLA, NextLA.MixedPrecision, LinearAlgebra
-
-A = rand(1024, 1024)
-M = FullMixedPrec(A; precisions = DataType[Float16, Float32, Float64])
-
-B = reconstruct_matrix(M)
-B isa Matrix{Float64} && isapprox(B, A; rtol = 1e-3)
-
-# output
-
-true
-```
+The matrix `A` holds, as one dense `T_Base` matrix on `A`'s device: every block times its scale (fix E).
 """
 function reconstruct_matrix(A::FullMixedPrec{T_Base}) where {T_Base}
     B = A.Base !== nothing ? A.Base : A.A21

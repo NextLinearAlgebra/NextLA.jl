@@ -64,14 +64,12 @@ true
 ```
 """
 function pamm!(op::Char, side::Char, storev::Char, direct::Char, m::Integer, n::Integer, k::Integer, l::Integer, A1::AbstractMatrix{T}, A2::AbstractMatrix{T}, V::AbstractMatrix{T}, W::AbstractMatrix{T}) where {T}
-    op, side, storev, direct = uppercase(op), uppercase(side), uppercase(storev), uppercase(direct)   # flags in either case, as BLAS and LAPACK take them
+    op, side, storev, direct = uppercase(op), uppercase(side), uppercase(storev), uppercase(direct)
     # Input validation with descriptive error messages
     if op ∉ ('W', 'A')
         throw(ArgumentError("op must be 'W' or 'A', got '$op'"))
     end
-    if side ∉ ('L', 'R')
-        throw(ArgumentError("side must be 'L' or 'R', got '$side'"))
-    end
+    LinearAlgebra.LAPACK.chkside(side)
     if storev ∉ ('C', 'R')
         throw(ArgumentError("storev must be 'C' or 'R', got '$storev'"))
     end

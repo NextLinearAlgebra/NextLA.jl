@@ -1,22 +1,23 @@
 # The block helpers (src/mxp/core/blocks.jl): argument checks and storing blocks with their scale. Helpers: test/setup/mxp.jl.
 
-# A leaf built from the stored triangle (_quantize_triangle_block) equals tril!/triu! then _quantize_mixedprec_block,
+# A leaf built from the stored triangle (one precision, so a single leaf) equals tril!/triu! then _quantize_mixedprec_block,
 # scaled or not, from a matrix or a view, with junk in the other half; Inf in the stored half throws.
 function _mxp_tri_block_check(AT)
     @testset "leaf from the stored triangle, $S into $T, n=$n, lo=$lo, view=$v, scaled=$sc" for S in backend_types(AT, (Float16, Float32, Float64)),
-            T in backend_types(AT, (Float16, Float32, Float64)), n in (33, 1024), lo in (true, false), v in (false, true), sc in (false, true)
+            T in backend_types(AT, (Float32, Float64)), n in (33, 1024), lo in (true, false), v in (false, true), sc in (false, true)
         x = 4 * Float64(floatmax(T))
         sc && !(x < floatmax(S)) && continue   # a scale only where S holds a value past T's range
         R = S.(mxp_rand(Float64, n + 1, n) .* (sc ? x : 1))
         lo ? (R[1:n, :] .= ifelse.((1:n) .< (1:n)', S(NaN), R[1:n, :])) : (R[1:n, :] .= ifelse.((1:n) .> (1:n)', S(NaN), R[1:n, :]))
         D = mxp_on(AT, R)
         X = v ? view(D, 1:n, :) : mxp_on(AT, R[1:n, :])
-        q, s = MixedPrecision._quantize_triangle_block(X, lo, T)
+        M = TriMixedPrec(X, lo ? 'L' : 'U'; precisions=DataType[T])
+        q, s = M.Base, M.Base_scale
         q0, s0 = MixedPrecision._quantize_mixedprec_block((lo ? tril : triu)(R[1:n, :]), T)
         @test Array(q) == q0 && s == s0 && (s != 1) == sc
         AT === Array || @test q isa AT
         R[lo ? n : 1, lo ? 1 : n] = S(Inf)
-        @test_throws "must be finite" MixedPrecision._quantize_triangle_block(mxp_on(AT, R[1:n, :]), lo, T)
+        @test_throws "must be finite" TriMixedPrec(mxp_on(AT, R[1:n, :]), lo ? 'L' : 'U'; precisions=DataType[T])
     end
 end
 
@@ -24,10 +25,10 @@ cpu_wanted() && @testset "block helpers [CPU]" begin
     _mxp_tri_block_check(Array)
 
     @testset "leaves narrower than Float32 are refused, $S input" for S in test_types((Float64,))
-        @test_throws "leaf precision" FullMixedPrec(rand(S, 4, 4); precisions=DataType[Float16])
-        @test_throws "leaf precision" SymmMixedPrec(rand(S, 4, 4), 'L'; precisions=DataType[Float16, Float16])
-        @test_throws "leaf precision" TriMixedPrec(rand(S, 4, 4), 'L'; precisions=DataType[Float16, Float16])
-        @test_throws "leaf precision" TiledTriMixedPrec(rand(S, 4, 4), 'L'; precisions=DataType[Float16, Float16], threshold=2)
+        @test_throws "the leaf type" FullMixedPrec(rand(S, 4, 4); precisions=DataType[Float16])
+        @test_throws "the leaf type" SymmMixedPrec(rand(S, 4, 4), 'L'; precisions=DataType[Float16, Float16])
+        @test_throws "the leaf type" TriMixedPrec(rand(S, 4, 4), 'L'; precisions=DataType[Float16, Float16])
+        @test_throws "the leaf type" TiledTriMixedPrec(rand(S, 4, 4), 'L'; precisions=DataType[Float16, Float16], threshold=2)
         @test FullMixedPrec(rand(S, 4, 4); precisions=DataType[Float16, Float32]) isa FullMixedPrec
     end
 
@@ -51,7 +52,7 @@ cpu_wanted() && @testset "block helpers [CPU]" begin
     @testset "precisions keep their order" begin
         M = FullMixedPrec(mxp_rand(Float64, 8, 8); precisions=DataType[Float32, Float16, Float64])
         @test eltype(M.A21) === Float32 && eltype(M.A11.A21) === Float16 && eltype(M.A11.A11.Base) === Float64
-        @test_throws "the leaf precision" FullMixedPrec(mxp_rand(Float64, 8, 8); precisions=DataType[Float64, Float16])
+        @test_throws "the leaf type" FullMixedPrec(mxp_rand(Float64, 8, 8); precisions=DataType[Float64, Float16])
     end
 
     # An all-zero matrix is stored and read back exactly, every scale 1.
@@ -103,70 +104,23 @@ cpu_wanted() && @testset "block helpers [CPU]" begin
         @test reconstruct_matrix(M)[3:4, 1:2] ≈ fill(Float64(typemin(Int)), 2, 2) rtol=2mxp_u(Float16)
     end
 
-    # From a block already scaled by 4: the new scale carries the old one.
-    @testset "a solve that outgrows a scaled Float16 block" begin
-        blk = fill(Float16(100), 2, 2)
-        s = MixedPrecision._solve_mixedprec_offdiag_block!(W -> (W .*= 1000), blk, 4f0, Float32)
-        @test s > 4
-        @test Float32.(blk) .* s ≈ fill(4f5, 2, 2) rtol=2mxp_u(Float16)
-    end
-
-    # A Float64 base: the solve works on a Float64 copy, past floatmax(Float32).
-    @testset "a solve with a Float64 base outgrows a $T block" for (T, x) in ((Float16, 1e40), (Float32, 1e39))
-        blk = fill(T(1), 2, 2)
-        s = MixedPrecision._solve_mixedprec_offdiag_block!(W -> (W .*= x), blk, 1f0, Float64)
-        @test s > 1
-        @test Float64.(blk) .* s ≈ fill(x, 2, 2) rtol=2mxp_u(T)
-    end
-
-    @testset "a block of the base type is solved in place, scale unchanged" begin
-        same = fill(1f0, 2, 2)
-        @test MixedPrecision._solve_mixedprec_offdiag_block!(W -> (W .*= 2), same, 1f0, Float32) == 1f0
-        @test same == fill(2f0, 2, 2)
-    end
-
-    @testset "a solve past what the scale can carry throws" begin
-        blk = fill(1f0, 2, 2)
-        @test_throws "past what Float32 storage" MixedPrecision._solve_mixedprec_offdiag_block!(W -> (W .*= 1e80), blk, 1f0, Float64)
-        @test blk == fill(1f0, 2, 2)
-    end
-
     @testset "an update of a Float32 block runs in place" begin
         blk = fill(1f0, 2, 2)
-        @test MixedPrecision._update_mixedprec_offdiag_block!(P -> (P .+= 1), blk, 1f0) == 1f0
+        @test MixedPrecision._update_offdiag!(P -> (P .+= 1), blk, 1f0) == 1f0
         @test blk == fill(2f0, 2, 2)
     end
 
     @testset "an update past floatmax of a Float16 block raises its scale" begin
         blk = fill(Float16(1), 2, 2)
-        s = MixedPrecision._update_mixedprec_offdiag_block!(P -> (P .= 1f6), blk, 4f0)
+        s = MixedPrecision._update_offdiag!(P -> (P .= 1f6), blk, 4f0)
         @test s > 4
         @test Float32.(blk) .* s ≈ fill(4f6, 2, 2) rtol=2mxp_u(Float16)
-    end
-
-    # The in-place Float16 update (Float16 operands) gives the bits and the scale of the Float32-copy update.
-    @testset "in-place Float16 update equals the Float32 copy" begin
-        X, Y, B0 = Float16.(mxp_rand(Float32, 8, 5)), Float16.(mxp_rand(Float32, 5, 8)), Float16.(mxp_rand(Float32, 8, 8))
-        upd = P -> NextLA._gemm_dispatch!(0.7f0, X, Y, 0.5f0, P)
-        b1, b2 = copy(B0), copy(B0)
-        @test MixedPrecision._update_offdiag!(upd, b1, 1f0, X, Y) == MixedPrecision._update_mixedprec_offdiag_block!(upd, b2, 1f0)
-        @test b1 == b2
-    end
-
-    # The update runs in Float32, so a result past floatmax(Float32) gives Inf even with a Float64 leaf (review G2, as B10/B49).
-    @testset "an off-diagonal update past floatmax(Float32), $P" for P in (DataType[Float16, Float64],)
-        M = FullMixedPrec(ones(8, 8); precisions=P)
-        recgemm!(1e38, ones(8, 8), ones(8, 8), 1.0, M)
-        @test_broken reconstruct_matrix(M)[1, 8] ≈ 8e38 + 1 rtol=2mxp_u(P[1])
     end
 
     # A result with NaN or Inf is stored as it is and the scale stays (constructors refuse non-finite input).
     @testset "a non-finite result is stored as it is, $T block, $x" for T in test_types((Float16, Float32)), x in (NaN32, -Inf32)
         blk = fill(T(1), 2, 2)
-        @test MixedPrecision._update_mixedprec_offdiag_block!(P -> (P[1, 1] = x), blk, 1f0) == 1f0
-        @test isequal(blk[1, 1], T(x)) && blk[2, 2] == 1
-        blk = fill(T(1), 2, 2)
-        @test MixedPrecision._solve_mixedprec_offdiag_block!(W -> (W[1, 1] = x), blk, 2f0, Float64) == 2f0
+        @test MixedPrecision._update_offdiag!(P -> (P[1, 1] = x), blk, 1f0) == 1f0
         @test isequal(blk[1, 1], T(x)) && blk[2, 2] == 1
     end
 
@@ -181,62 +135,29 @@ end
 @testset "block helpers [$name]" for (name, AT, _) in filter(b -> b[1] != "CPU", MXP_BACKENDS)
     _mxp_tri_block_check(AT)
 
-    @testset "a solve that outgrows a scaled Float16 block" begin
-        blk = AT(fill(Float16(100), 2, 2))
-        s = MixedPrecision._solve_mixedprec_offdiag_block!(W -> (W .*= 1000), blk, 4f0, Float32)
-        @test blk isa AT
-        @test s > 4
-        @test Float32.(Array(blk)) .* s ≈ fill(4f5, 2, 2) rtol=2mxp_u(Float16)
-    end
-
-    supports_float64(AT) && @testset "a solve with a Float64 base outgrows a $T block" for (T, x) in ((Float16, 1e40), (Float32, 1e39))
-        blk = AT(fill(T(1), 2, 2))
-        s = MixedPrecision._solve_mixedprec_offdiag_block!(W -> (W .*= x), blk, 1f0, Float64)
-        @test blk isa AT
-        @test s > 1
-        @test Float64.(Array(blk)) .* s ≈ fill(x, 2, 2) rtol=2mxp_u(T)
-    end
-
-    @testset "a block of the base type is solved in place, scale unchanged" begin
-        same = AT(fill(1f0, 2, 2))
-        @test MixedPrecision._solve_mixedprec_offdiag_block!(W -> (W .*= 2), same, 1f0, Float32) == 1f0
-        @test Array(same) == fill(2f0, 2, 2)
-    end
-
-    # With a Float64 base: refused, and the block is left as it was.
-    supports_float64(AT) && @testset "a solve past what the scale can carry throws" begin
-        blk = AT(fill(1f0, 2, 2))
-        @test_throws "past what Float32 storage" MixedPrecision._solve_mixedprec_offdiag_block!(W -> (W .*= 1e80), blk, 1f0, Float64)
-        @test Array(blk) == fill(1f0, 2, 2)
-    end
-
     @testset "an update past floatmax of a Float16 block raises its scale, from scale $s0" for s0 in (4f0,)
         blk = AT(fill(Float16(1), 2, 2))
-        s = MixedPrecision._update_mixedprec_offdiag_block!(P -> (P .= 1f6), blk, s0)
+        s = MixedPrecision._update_offdiag!(P -> (P .= 1f6), blk, s0)
         @test blk isa AT && s > s0
         @test Float64.(Array(blk)) .* s ≈ fill(1e6 * s0, 2, 2) rtol=2mxp_u(Float16)
     end
 
-    # As on the CPU: a result past floatmax(Float32) gives Inf (review G2, as B10/B49).
-    supports_float64(AT) && @testset "an off-diagonal update past floatmax(Float32), $P" for P in (DataType[Float16, Float64],)
+    # The larger scale is found in Float32, so a result past floatmax(Float32) gives Inf even with a Float64 leaf (review G2, as B10/B49).
+    name in first.(MXP_BLAS_BACKENDS) && supports_float64(AT) && @testset "an off-diagonal update past floatmax(Float32), $P" for P in (DataType[Float16, Float64],)
         M = FullMixedPrec(AT(ones(8, 8)); precisions=P)
-        recgemm!(1e38, AT(ones(8, 8)), AT(ones(8, 8)), 1.0, M)
+        gemm_recursive_mxp!(1e38, AT(ones(8, 8)), AT(ones(8, 8)), 1.0, M)
         @test_broken Array(reconstruct_matrix(M))[1, 8] ≈ 8e38 + 1 rtol=2mxp_u(P[1])
     end
 
     @testset "an update of a Float32 block runs in place" begin
         blk = AT(fill(1f0, 2, 2))
-        @test MixedPrecision._update_mixedprec_offdiag_block!(P -> (P .+= 1), blk, 1f0) == 1f0
+        @test MixedPrecision._update_offdiag!(P -> (P .+= 1), blk, 1f0) == 1f0
         @test blk isa AT && Array(blk) == fill(2f0, 2, 2)
     end
 
     @testset "a non-finite result is stored as it is, $T block, $x" for T in test_types((Float16, Float32)), x in (NaN32, -Inf32)
-        TB = supports_float64(AT) ? Float64 : Float32
         blk = AT(fill(T(1), 2, 2))
-        @test MixedPrecision._update_mixedprec_offdiag_block!(P -> fill!(view(P, 1:1, 1:1), x), blk, 1f0) == 1f0
-        @test isequal(Array(blk)[1, 1], T(x)) && Array(blk)[2, 2] == 1
-        blk = AT(fill(T(1), 2, 2))
-        @test MixedPrecision._solve_mixedprec_offdiag_block!(W -> fill!(view(W, 1:1, 1:1), x), blk, 2f0, TB) == 2f0
+        @test MixedPrecision._update_offdiag!(P -> fill!(view(P, 1:1, 1:1), x), blk, 1f0) == 1f0
         @test isequal(Array(blk)[1, 1], T(x)) && Array(blk)[2, 2] == 1
     end
 end

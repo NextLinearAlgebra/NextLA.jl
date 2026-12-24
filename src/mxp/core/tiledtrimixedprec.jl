@@ -31,10 +31,7 @@ those blocks set the tile sizes. As in the other containers, off-diagonal tiles 
 holds one or two types. Only the `uplo` triangle of `A` is read. A tile whose largest
 magnitude exceeds `floatmax` of its storage type is divided by a `Float32` scale factor and
 stored with it; a tile beyond `floatmax(Float32) * floatmax` of its storage type throws an
-`ArgumentError`. `precisions` may contain `Float8_E5M2` (q52), `BFloat16`, `Float16`,
-`Float32` and `Float64`; the diagonal tiles' type, `precisions[end]`, must be `Float32` or
-`Float64`, which have the range of the scale factors. `A` must be square, non-empty and
-finite, `uplo` 'L' or 'U' and `threshold` at least 1.
+`ArgumentError`. `A` must be square, non-empty and finite, `uplo` 'L' or 'U' and `threshold` at least 1.
 
 # Examples
 ```jldoctest
@@ -57,13 +54,14 @@ function TiledTriMixedPrec(
     threshold::Integer
 )
     _check_mixedprec_args(A, precisions)
+    n = size(A, 1)
     length(precisions) <= 2 ||
         throw(ArgumentError("precisions must hold one or two types: off-diagonal, then diagonal"))
-    uplo = uppercase(uplo)   # flags in either case, as BLAS and LAPACK take them
-    uplo in ('L', 'U') || throw(ArgumentError("uplo must be 'L' or 'U'"))
+    uplo = uppercase(uplo)
+    LinearAlgebra.BLAS.chkuplo(uplo)
     threshold >= 1 || throw(ArgumentError("threshold must be at least 1"))
     T_OffDiag, T_Diag = precisions[1], precisions[end]
-    offsets = _tile_offsets!([1], size(A, 1), Int(threshold))
+    offsets = _tile_offsets!([1], n, Int(threshold))
     t = length(offsets) - 1
     M_Diag = typeof(similar(A, T_Diag, 0, 0))
     M_OffDiag = typeof(similar(A, T_OffDiag, 0, 0))
@@ -80,7 +78,7 @@ function TiledTriMixedPrec(
         off[r, c], off_scales[r, c] = _quantize_mixedprec_block(view(A, offsets[r]:offsets[r+1]-1, offsets[c]:offsets[c+1]-1), T_OffDiag)
     end
     return TiledTriMixedPrec{T_Diag, T_OffDiag, M_Diag, M_OffDiag}(
-        diag, off, diag_scales, off_scales, offsets, uplo, size(A, 1)
+        diag, off, diag_scales, off_scales, offsets, uplo, n
     )
 end
 

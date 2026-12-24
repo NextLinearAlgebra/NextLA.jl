@@ -1,4 +1,4 @@
-# TRSM kernel drivers (src/dense/blas/trsm/trsm_kernels.jl) and trsm!; more than 1024 rows are refused (B20), the short form trsm forwards to trsm!.
+# TRSM kernel drivers (src/dense/blas/trsm/trsm_kernels.jl), more than 1024 rows refused (B20), and trsm! (ext/cuda/trsm.jl, ext/amdgpu/trsm.jl).
 
 test_params(m = "the other dimension of B", n = "order of the triangle A")   # the number options it takes (--params)
 
@@ -24,45 +24,36 @@ end
 
 for (backend_name, ArrayType, synchronize) in available_backends()
     @testset "TRSM kernel drivers [$backend_name]" begin
-        @testset "$T, side=$side, uplo=$uplo, unitdiag=$unit, n=$n, m=$m" for T in backend_types(ArrayType, (TEST_TYPES..., Float16)),
-                side in test_flags(:side, ('L', 'R')), uplo in test_flags(:uplo, ('L', 'U')), unit in test_flags(:diag, (false, true)),
+        @testset "$T, side=$side, uplo=$uplo, n=$n, m=$m" for T in backend_types(ArrayType, (TEST_TYPES..., Float16)),
+                side in test_flags(:side, ('L', 'R')), uplo in test_flags(:uplo, ('L', 'U')),
                 n in test_values(:n, (1, 16, 33, 256); valid = n -> n <= 1024 || "the kernels hold up to 1024 rows"), m in test_values(:m, (1, 8))
             A = _trsm_triangle(T, n, uplo)
-            Ar = _trsm_rogue(A, uplo, unit)
+            Ar = _trsm_rogue(A, uplo, false)
             B = side == 'L' ? rand(T, n, m) .- T(0.5) : rand(T, m, n) .- T(0.5)
             X, Ag = ArrayType(copy(B)), ArrayType(Ar)
-            _TRSM_DRIVERS[(side, uplo)](Ag, X, unit)
+            _TRSM_DRIVERS[(side, uplo)](Ag, X)
             synchronize(X)
             @test all(isfinite, Array(X))
-            @test trsm_ratio(X, side, uplo, 'N', unit ? 'U' : 'N', 1, A, B; eps=Float64(eps(real(T)))) <= BLAS_TEST_THRESHOLD
+            @test trsm_ratio(X, side, uplo, 'N', 'N', 1, A, B; eps=Float64(eps(real(T)))) <= BLAS_TEST_THRESHOLD
             @test isequal(Array(Ag), Ar)   # A is not written
         end
 
         # The largest size the kernels hold (the normwise LAPACK ratio: the element ratio nears 16 at this n); a fixed size, so not run with --n.
         _test_option(:n) === nothing || _test_note("skipped the n = 1024 and n = 1025 limit cases: their sizes are fixed")
-        _test_option(:n) === nothing && @testset "n = 1024, $T, $(side)$(uplo), unitdiag=$unit" for T in backend_types(ArrayType, (Float32, Float64)),
-                side in test_flags(:side, ('L', 'R')), uplo in test_flags(:uplo, ('L', 'U')), unit in test_flags(:diag, (false, true))
+        _test_option(:n) === nothing && @testset "n = 1024, $T, $(side)$(uplo)" for T in backend_types(ArrayType, (Float32, Float64)),
+                side in test_flags(:side, ('L', 'R')), uplo in test_flags(:uplo, ('L', 'U'))
             A = _trsm_triangle(T, 1024, uplo)
-            Ar = _trsm_rogue(A, uplo, unit)
+            Ar = _trsm_rogue(A, uplo, false)
             B = side == 'L' ? rand(T, 1024, 2) .- T(0.5) : rand(T, 2, 1024) .- T(0.5)
             X, Ag = ArrayType(copy(B)), ArrayType(Ar)
-            _TRSM_DRIVERS[(side, uplo)](Ag, X, unit)
+            _TRSM_DRIVERS[(side, uplo)](Ag, X)
             synchronize(X)
             @test all(isfinite, Array(X))
-            @test trxm_residual_ratio(X, 'S', side, uplo, 'N', unit ? 'U' : 'N', 1, A, B) <= LAPACK_TEST_THRESHOLD
+            @test trxm_residual_ratio(X, 'S', side, uplo, 'N', 'N', 1, A, B) <= LAPACK_TEST_THRESHOLD
             @test isequal(Array(Ag), Ar)
         end
 
-        # The short form trsm honours every flag and returns B, as trsm! does (B3).
-        @testset "trsm equals trsm!, $T, transa=$ta, diag=$dg" for T in backend_types(ArrayType, (Float16, Float32, Float64)), ta in ('N', 'T'), dg in ('N', 'U')
-            A, B = ArrayType(T.(triu(rand(9, 9)) + 9I)), rand(T, 9, 4)
-            X1, X2 = ArrayType(copy(B)), ArrayType(copy(B))
-            @test NextLA.trsm('L', 'U', ta, dg, A, X1, T(2)) === X1
-            NextLA.trsm!('L', 'U', ta, dg, T(2), A, X2)
-            @test Array(X1) == Array(X2)
-        end
-
-        # Sizes the kernels cannot hold (1025 rows; 1024 is held, above) or that do not match B are refused before any work (B20); an empty B is a no-op.
+        # Sizes the kernels cannot hold (1025 rows; 1024 is held, above) or that do not match B are refused before any work (B20).
         @testset "driver sizes" begin
             Id(n) = ArrayType(Matrix{Float32}(I, n, n))
             for (side, uplo) in (('L', 'L'), ('L', 'U'), ('R', 'L'), ('R', 'U'))
@@ -70,11 +61,23 @@ for (backend_name, ArrayType, synchronize) in available_backends()
             end
             @test_throws DimensionMismatch LeftLowerTRSM!(Id(4), ArrayType(zeros(Float32, 5, 2)))
             @test_throws DimensionMismatch RightUpperTRSM!(Id(4), ArrayType(zeros(Float32, 2, 5)))
-            @test LeftUpperTRSM!(Id(0), ArrayType(zeros(Float32, 0, 3))) === nothing
         end
 
-        # trsm! takes the 1025 rows the kernels refuse: it recurses (unified_rectrxm!; larger n in rectrxm.jl).
-        _test_option(:n) === nothing && @testset "trsm! at n = 1025, $T, $(side)$(uplo)" for T in backend_types(ArrayType, (Float32, Float64)),
+        @testset "a zero on the diagonal is replaced by eps, $T" for T in backend_types(ArrayType, TEST_TYPES)
+            for driver in values(_TRSM_DRIVERS)
+                X = ArrayType(ones(T, 1, 1))
+                driver(ArrayType(zeros(T, 1, 1)), X)
+                synchronize(X)
+                @test Array(X) == fill(inv(T(eps(real(T)))), 1, 1)
+            end
+        end
+
+        @testset "an empty B is left as it is" begin
+            @test LeftUpperTRSM!(ArrayType(zeros(Float32, 0, 0)), ArrayType(zeros(Float32, 0, 3))) === nothing
+        end
+
+        # trsm! takes the 1025 rows the kernels refuse.
+        _test_option(:n) === nothing && backend_name in first.(blas_backends()) && @testset "trsm! at n = 1025, $T, $(side)$(uplo)" for T in backend_types(ArrayType, (Float32, Float64)),
                 side in test_flags(:side, ('L', 'R')), uplo in test_flags(:uplo, ('L', 'U'))
             A = _trsm_triangle(T, 1025, uplo)
             B = side == 'L' ? rand(T, 1025, 2) .- T(0.5) : rand(T, 2, 1025) .- T(0.5)
@@ -87,16 +90,16 @@ for (backend_name, ArrayType, synchronize) in available_backends()
 end
 
 # trsm! on every backend: every flag, every type, alpha != 1, vendor path.
-@testset "trsm! (BLAS order, over unified_rectrxm!)" begin
+@testset "trsm! (BLAS order, the solve of the GPU library)" begin
     @test :trsm! in names(NextLA)
     @test NextLA.trsm! !== LinearAlgebra.BLAS.trsm!
-    @test :unified_rectrxm! in names(NextLA)
+    @test :trxm_recursive! in names(NextLA)
 
-    fast = Dict("CUDA" => "ext/cuda/rectrxm.jl", "AMDGPU" => "ext/amdgpu/rectrxm.jl")
-    targets = [("CPU", Array, _ -> nothing); available_gpu_backends()]
+    fast = Dict("CUDA" => "ext/cuda/trsm.jl", "AMDGPU" => "ext/amdgpu/trsm.jl")
+    targets = blas_backends()
     for (name, AT, sync) in targets
         @testset "[$name] $fn T=$T side=$side uplo=$uplo trans=$trans diag=$dg" for
-                T     in backend_types(AT, (Float32, Float64, ComplexF32, ComplexF64, Float16)),
+                T     in backend_types(AT, (Float32, Float64, ComplexF32, ComplexF64)),   # the GPU library has no Float16
                 fn    in (trsm!,),
                 side  in test_flags(:side, ('L', 'R')),
                 uplo  in test_flags(:uplo, ('L', 'U')),
@@ -126,22 +129,13 @@ end
                 for T in backend_types(AT, (Float32, Float64, ComplexF32, ComplexF64))
                     Ag = AT(Matrix(LowerTriangular(rand(T, 8, 8))) + Diagonal(fill(T(2), 8)))
                     Bg = AT(rand(T, 8, 3))
-                    # the wrapper is generic; what it calls is the extension method
-                    @test endswith(_method_file(unified_rectrxm!, 'L', 'L', 'N', 'N',
-                                                T(1), 'S', Ag, Bg), fast[name])
+                    @test endswith(_method_file(trsm!, 'L', 'L', 'N', 'N', T(1), Ag, Bg), fast[name])
                 end
-                # Float16 keeps the portable path.
+                # Float16 is solved by trxm_recursive! (trxm_recursive_float16.jl).
                 Ag, Bg = AT(Matrix(LowerTriangular(rand(Float16, 8, 8))) + 2I), AT(rand(Float16, 8, 3))
-                @test endswith(_method_file(unified_rectrxm!, 'L', 'L', 'N', 'N',
-                                            Float16(1), 'S', Ag, Bg), "src/dense/blas/trsm/rectrxm.jl")
+                @test endswith(_method_file(trxm_recursive!, 'L', 'L', 'N', 'N',
+                                            Float16(1), 'S', Ag, Bg), "src/dense/blas/trsm/trxm_recursive.jl")
             end
         end
     end
-end
-
-# trsm! takes lower-case flags, as BLAS does (it read 't' as 'N').
-@testset "trsm! lower-case flags [$backend_name]" for (backend_name, ArrayType, _) in available_backends()
-    A, B = Float32.(tril(rand(8, 8)) + 8I), rand(Float32, 8, 3)
-    X = NextLA.trsm!('L', 'L', 'T', 'U', 2f0, ArrayType(A), ArrayType(copy(B)))
-    @test Array(NextLA.trsm!('l', 'l', 't', 'u', 2f0, ArrayType(A), ArrayType(copy(B)))) == Array(X)
 end

@@ -29,45 +29,6 @@ for (elty, func) in ((Float64, :dlarft_), (Float32, :slarft_), (ComplexF64, :zla
     end
 end
 
-# xLARFG: elementary reflector, reference for larfg!.
-for (elty, func) in ((Float64,    :dlarfg_),
-                      (Float32,    :slarfg_),
-                      (ComplexF64, :zlarfg_),
-                      (ComplexF32, :clarfg_))
-    @eval begin
-        function lapack_larfg!(x::AbstractVector{$elty})
-            N     = BlasInt(length(x))
-            alpha = Ref{$elty}(x[1])
-            incx  = BlasInt(1)
-            tau   = Ref{$elty}(0)
-            ccall((@blasfunc($func), libblastrampoline), Cvoid,
-                  (Ref{BlasInt}, Ref{$elty}, Ptr{$elty}, Ref{BlasInt}, Ref{$elty}),
-                  N, alpha, pointer(x, 2), incx, tau)
-            return tau[], alpha[]
-        end
-    end
-end
-
-# xLARTG: Givens rotation, reference for lartg.
-for (elty, func, rty) in ((Float64,    :dlartg_, Float64),
-                          (Float32,    :slartg_, Float32),
-                          (ComplexF64, :zlartg_, Float64),
-                          (ComplexF32, :clartg_, Float32))
-    @eval begin
-        function lapack_lartg(f::$elty, g::$elty)
-            fref = Ref{$elty}(f)
-            gref = Ref{$elty}(g)
-            cref = Ref{$rty}(0)
-            sref = Ref{$elty}(0)
-            rref = Ref{$elty}(0)
-            ccall((@blasfunc($func), libblastrampoline), Cvoid,
-                  (Ref{$elty}, Ref{$elty}, Ref{$rty}, Ref{$elty}, Ref{$elty}),
-                  fref, gref, cref, sref, rref)
-            return cref[], sref[], rref[]
-        end
-    end
-end
-
 # xTPQRT: triangular-pentagonal QR, reference for tsqrt! (l = 0) and ttqrt! (l = n).
 for (elty, func) in ((Float64,    :dtpqrt_),
                       (Float32,    :stpqrt_),

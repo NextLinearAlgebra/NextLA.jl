@@ -1,13 +1,12 @@
-export CompletePivoting, RowMaximum, RowNonZero, NoPivot, lupivottype, lu!, getrf2!, laswp, geru!, getc2!
 
-import LinearAlgebra: lupivottype   # exported above; the default pivot for lu!(A::NextLAMatrix)
+import LinearAlgebra: lupivottype
 
 """
     CompletePivoting()
 
 Pivoting strategy for LU with row and column interchanges, giving `A = P * L * U * Q` with
 `P` and `Q` permutation matrices. It has no fields. Pass it to
-`lu!(A::NextLAMatrix, CompletePivoting())` or to `getc2!`; both return a `NextLA.LU`, which
+`lu!(A::NextLAMatrix, CompletePivoting())`, which returns a `NextLA.LU` that
 holds the row pivots in `ipiv` and the column pivots in `jpiv`.
 """
 struct CompletePivoting <: PivotingStrategy end
@@ -87,7 +86,7 @@ function LinearAlgebra.generic_lufact!(A::NextLAMatrix{T}, pivot::Union{Complete
     check::Bool = true, allowsingular::Bool = false)  where {T}
     
     A = A.data
-    check && LAPACK.chkfinite(A)
+    check && LinearAlgebra.LAPACK.chkfinite(A)
     # Extract values
 
     m, n = size(A)
@@ -226,9 +225,6 @@ function getrf2!(A::AbstractMatrix{T}, ipiv::AbstractVector{Int}, info::Int)  wh
     lda = m
     info = 0
 
-    # Every exit returns the triple: the caller destructures it (see lu!
-    # above), so a bare `return` there raises MethodError on `iterate(::Nothing)`
-    # instead of reporting the argument error it just detected.
     if m < 0
         info = -1
         return A, ipiv, info
@@ -238,10 +234,6 @@ function getrf2!(A::AbstractMatrix{T}, ipiv::AbstractVector{Int}, info::Int)  wh
         return A, ipiv, info
     end
 
-    # quick return. This comes before the leading-dimension check, which LAPACK
-    # makes first: there lda is passed in, and a 0-by-0 matrix still carries
-    # lda >= 1. Here lda is derived from A, so m == 0 would fail that check and
-    # report an illegal argument for an empty matrix that is simply done.
     if m == 0 || n == 0
         return A, ipiv, info
     end
@@ -255,7 +247,6 @@ function getrf2!(A::AbstractMatrix{T}, ipiv::AbstractVector{Int}, info::Int)  wh
         ipiv[1] = 1
 
         if A[1,1] == zero(T)
-            # info is an Int, not a Ref: `info[] = 1` raised MethodError here.
             info = 1
             return A, ipiv, info
         end
@@ -285,7 +276,7 @@ function getrf2!(A::AbstractMatrix{T}, ipiv::AbstractVector{Int}, info::Int)  wh
 
             #Compute element 2:m of the column
             if abs(A[1, 1]) >= sfmin
-                BLAS.scal!(m-1, one(T)/A[1,1], view(A, 2:m, 1), 1)
+                LinearAlgebra.BLAS.scal!(m-1, one(T)/A[1,1], view(A, 2:m, 1), 1)
             else
                 view(A, 2:m, 1) ./= A[1,1]
             end
@@ -304,8 +295,6 @@ function getrf2!(A::AbstractMatrix{T}, ipiv::AbstractVector{Int}, info::Int)  wh
 
         Aleft = @view A[:, 1:n1]
 
-        # iinfo is an Int, so the recursive call cannot report through the
-        # argument -- it comes back in the return value.
         _, _, iinfo = getrf2!(Aleft, view(ipiv, 1:min(m, n1)), 0)
 
         if info == 0 && iinfo > 0
@@ -323,11 +312,9 @@ function getrf2!(A::AbstractMatrix{T}, ipiv::AbstractVector{Int}, info::Int)  wh
         # Update A22
         LinearAlgebra.BLAS.gemm!('N', 'N', -one(T), view(A, n1+1:m, 1:n1), view(A, 1:n1, n1+1:n), one(T), view(A, n1+1:m, n1+1:n))
 
-        #Factor A22
         _, _, iinfo = getrf2!(view(A, n1+1:m, n1+1:n),
                               view(ipiv, n1+1:min(m,n)), 0)
 
-        #Adjust INFO and pivot indicies
         if info == 0 && iinfo > 0
             info = iinfo + n1
         end
@@ -341,208 +328,6 @@ function getrf2!(A::AbstractMatrix{T}, ipiv::AbstractVector{Int}, info::Int)  wh
     end
 
     return A, ipiv, info
-end
-
-"""
-    getc2!(A::NextLAMatrix{T}, ::CompletePivoting; check::Bool = true, allowsingular::Bool = false) where {T<:BlasFloat} -> NextLA.LU
-
-Computes an LU factorization with complete pivoting of the n-by-n matrix A. The factorization has the form A = P * L * U * Q,
-where P and Q are permutation matrices, L is lower triangular with unit diagonal elements and U is upper triangular.
-It returns a `NextLA.LU` holding the factors, the row pivots `ipiv` and the column pivots `jpiv`.
-A pivot smaller than `smin` throws `SingularException`, unless `check = false` or `allowsingular = true`.
-
-# Arguments
-- 'A' : matrix, dimension (n,n)
-    - on entry, the n-by-n matrix A to be factored
-    - on exit, the factors L and U from the factorization A = P * L * U * Q; the unit diagonal elements of L are not stored. 
-    - If U(k,k) appears to be less than smin, U(k,k) is given the value smin, i.e, given a nonsingular pertubed system
-
-# Examples
-```jldoctest
-using NextLA, LinearAlgebra
-
-A = rand(1024, 1024)
-
-F = getc2!(NextLAMatrix{Float64}(copy(A)), CompletePivoting())
-p = LinearAlgebra.LU(F.factors, F.ipiv, 0).p
-q = LinearAlgebra.LU(F.factors, F.jpiv, 0).p
-UnitLowerTriangular(F.factors) * UpperTriangular(F.factors) ≈ A[p, q]
-
-# output
-
-true
-```
-"""
-function getc2!(A::NextLAMatrix{T}, ::CompletePivoting; check::Bool = true,  allowsingular::Bool = false) where {T<:BlasFloat}
-    A = A.data
-    check && LAPACK.chkfinite(A)
-
-    lda, n = size(A)
-    m = lda
-    info = 0
-    minmn = min(m,n)
-
-    ipiv = Vector{Int}(undef, minmn)
-    jpiv = Vector{Int}(undef, minmn)
-    
-    realt = real(T)   # not real(A[1,1]), which an empty A does not have
-    # An empty A returns its empty factorization, as for n >= 1 (it returned nothing).
-    n == 0 && return LU{T,typeof(A),typeof(ipiv)}(A, ipiv, jpiv, convert(LinearAlgebra.BlasInt, 0))
-
-    ep = lamch(realt, 'P')
-    smlnum  = lamch(realt, 'S') / ep
-    bignum = one(realt) / smlnum
-
-    if log10(bignum) > realt(2000)
-        smlnum = sqrt(smlnum)
-        bignum = sqrt(bignum)
-    end
-
-    # n = 1 as LAPACK's ?getc2: a pivot below smlnum is set to smlnum with info = 1. It returned nothing, and a
-    # tiny pivot raised a MethodError (info[] on an Int); now it returns the factorization and checks it like n >= 2.
-    if n == 1
-        ipiv[1] = 1
-        jpiv[1] = 1
-
-        if abs(A[1,1]) < smlnum
-            info = 1
-            A[1,1] = T(smlnum)
-        end
-
-        check && _check_lu_success(info, allowsingular)
-        return LU{T,typeof(A),typeof(ipiv)}(A, ipiv, jpiv, convert(LinearAlgebra.BlasInt, info))
-    end
-
-    # factorize A using complete pivoting
-    # set pivots less than SMIN to SMIN
-    smin = zero(realt)
-    
-    for i in 1:n-1
-        # find the max element in matrix A
-
-        xmax = zero(realt)
-        ipv = i
-        jpv = i
-
-        for ip in i:n
-            for jp in i:n
-                if abs(A[ip, jp]) >= xmax
-                    xmax = abs(A[ip,jp])
-                    ipv = ip
-                    jpv = jp
-                end
-            end
-        end
-
-        if i == 1
-            smin = max(ep*xmax, smlnum)
-        end
-
-        #swap rows
-
-        if ipv != i
-            for j in 1:n
-                temp = A[ipv, j]
-                A[ipv, j] = A[i,j]
-                A[i,j] = temp
-            end
-        end
-
-        ipiv[i] = ipv
-
-        #swap columns
-
-        if jpv != i
-            for j in 1:n
-                temp = A[j, jpv]
-                A[j,jpv] = A[j,i]
-                A[j,i] = temp
-            end
-            
-        end
-
-        jpiv[i] = jpv
-
-        #check for singularity
-
-        if abs(A[i,i]) < smin
-            info = i
-            A[i,i] = T(smin)
-        end
-
-        (@view A[i+1:n, i]) ./= A[i,i]
-
-        geru!(-one(T), (@view A[i+1: n, i]), (@view A[i, i+1:n]),  (@view A[i+1:n, i+1:n]))
-    end
-
-    if abs(A[n,n]) < smin
-        info = n
-        A[n,n] = T(smin)
-    end
-
-    ipiv[n] = n
-    jpiv[n] = n
-
-
-    check && _check_lu_success(info, allowsingular)
-
-    # Return LU object with row and column pivots
-    return LU{T,typeof(A),typeof(ipiv)}(A, ipiv, jpiv, convert(LinearAlgebra.BlasInt, info))
-end
-
-"""
-    geru!(alpha::T, x::AbstractVector{T}, y::AbstractVector{T}, A::AbstractMatrix{T})
-
-Performs operation A = alpha * x * y^T + A, 
-where alpha is a scalar, x is an m element vector, y is an n element vector, and A is an m-by-n matrix
-
-# Examples
-```jldoctest
-using NextLA
-
-A = rand(1024, 1024)
-x = rand(1024)
-y = rand(1024)
-B = copy(A)
-
-geru!(2.0, x, y, B)
-B ≈ A + 2.0 * x * transpose(y)
-
-# output
-
-true
-```
-"""
-function geru!(alpha::T, x::AbstractVector{T}, y::AbstractVector{T}, A::AbstractMatrix{T}) where T
-    m,n = size(A)
-    # assume incy = incx = 1
-
-    if m < 0
-        return 1
-    end 
-
-    if n < 0
-        return 2
-    end
-
-    if m == 0 || n == 0 || alpha == zero(T)
-        return
-    end
-
-    jy = 1
-
-    for j in 1:n
-        if y[jy] != zero(T)
-            temp = alpha * y[jy]
-            for i in 1:m
-                A[i,j] += x[i] * temp
-            end
-        end
-
-        jy += 1
-    end
-
-    return 
 end
 
 """

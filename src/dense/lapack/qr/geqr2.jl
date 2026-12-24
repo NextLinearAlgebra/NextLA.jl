@@ -18,7 +18,7 @@
         alpha = @inbounds A[i, i]
         alphar = real(alpha)
         alphai = imag(alpha)
-        xnorm_sq = zero(_hh_acc(real(T)))   # Float32 for Float16 (B37)
+        xnorm_sq = zero(_hh_acc(real(T)))
         for p in 1:len-1
             vp = @inbounds A[i+p, i]
             xnorm_sq += _hh_acc(real(T))(real(vp))^2 + _hh_acc(real(T))(imag(vp))^2

@@ -1,4 +1,3 @@
-# Hook for a vendor block-reflector update; the portable code below runs when it returns false.
 _larfb_vendor!(side, trans, m, n, k, V, T_mat, C, work) = false
 
 """
@@ -38,7 +37,7 @@ Implemented with Julia internal functions for matrix multiplication
 - 'work': dimension (ldwork, k)
 """
 function larfb!(side::Char, trans::Char, direct::Char, storev::Char, m::Integer, n::Integer, k::Integer, V::AbstractMatrix{T}, ldv::Integer, T_mat::AbstractMatrix{T}, C::AbstractMatrix{T}, work::AbstractMatrix{T}) where {T}
-    side, trans, direct, storev = uppercase(side), uppercase(trans), uppercase(direct), uppercase(storev)   # flags in either case, as BLAS and LAPACK take them
+    side, trans, direct, storev = uppercase(side), uppercase(trans), uppercase(direct), uppercase(storev)
     if m <= 0 || n <= 0 || k <= 0
         return
     end
@@ -47,15 +46,9 @@ function larfb!(side::Char, trans::Char, direct::Char, storev::Char, m::Integer,
         throw(ArgumentError("larfb! currently supports only forward, columnwise reflectors"))
     end
 
-    if side != 'L' && side != 'R'
-        throw(ArgumentError("side must be 'L' or 'R', got '$side'"))
-    end
+    LinearAlgebra.LAPACK.chkside(side)
+    LinearAlgebra.LAPACK.chktrans(trans)
 
-    if trans != 'N' && trans != 'C' && trans != 'T'
-        throw(ArgumentError("trans must be 'N', 'C', or 'T', got '$trans'"))
-    end
-
-    # A backend extension may apply the block reflector with its vendor BLAS (returns true).
     _larfb_vendor!(side, trans, m, n, k, V, T_mat, C, work) && return
 
     Tzero = zero(T)
@@ -209,7 +202,7 @@ true
 ```
 """
 function larfb!(side::Char, trans::Char, direct::Char, storev::Char, V::AbstractMatrix{T}, T_mat::AbstractMatrix{T}, C::AbstractMatrix{T}) where {T}
-    side, trans, direct, storev = uppercase(side), uppercase(trans), uppercase(direct), uppercase(storev)   # flags in either case, as BLAS and LAPACK take them
+    side, trans, direct, storev = uppercase(side), uppercase(trans), uppercase(direct), uppercase(storev)
     # Determine dimensions
     m, n = size(C)
     k = size(T_mat, 1)

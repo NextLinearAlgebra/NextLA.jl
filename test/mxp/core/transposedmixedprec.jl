@@ -101,7 +101,7 @@ end
         @test adjoint(Mᵀ) === M
         @test eltype(Mᵀ) === eltype(M)
         R = reconstruct_matrix(Mᵀ)
-        @test R isa AT
+        @test parent(R) isa AT
         @test Array(R) == transpose(Array(reconstruct_matrix(M)))
     end
 end

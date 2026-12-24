@@ -73,7 +73,7 @@ cpu_wanted() && @testset "quantize and dequantize [CPU]" begin
         @test_throws ArgumentError quantize(fill(1.0e300, 2, 2), Float16)
     end
 
-    # A view and a transpose as input (unified_rectrxm! quantizes views of B).
+    # A view and a transpose as input (trxm_recursive_mxp! quantizes views of B).
     @testset "a view and a transpose as input, $S" for S in test_types((Float64,))
         A = mxp_rand(S, 8, 8) .* S(1e6)
         q, s = quantize(view(A, 2:5, 3:7))

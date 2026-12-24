@@ -1,5 +1,4 @@
 
-export NextLAMatrix
 
 """
     NextLAMatrix(data::Matrix{T})
@@ -17,8 +16,6 @@ integer indices forward to the wrapped matrix.
   `ComplexF64` with the default pivoting (`RowMaximum()`), and returns a `LinearAlgebra.LU`.
   Other element types, or other pivots (`NoPivot()`, `RowNonZero()`, `CompletePivoting()`),
   use NextLA's generic loop and return a `NextLA.LU`.
-- `BLAS.axpy!(α, x::NextLAMatrix, y::NextLAMatrix)` runs NextLA's `axpy!` on the wrapped
-  matrices, updating `y` in place.
 - `BLAS.gemm!`, `BLAS.syrk!`, `BLAS.herk!`, `BLAS.syr2k!` and `BLAS.her2k!` on
   `NextLAMatrix` arguments pass the wrapped matrices through to the system BLAS.
 """
@@ -42,7 +39,6 @@ Base.setindex!(A::NextLAMatrix, v, i::Integer) = A.data[i] = v
 Base.setindex!(A::NextLAMatrix, v, i::Integer, j::Integer) = A.data[i,j] = v
 
 #This temp
-LinearAlgebra.BLAS.axpy!(α::Number, x::NextLAMatrix, y::NextLAMatrix) = axpy!(α, vec(x.data), vec(y.data))
 LinearAlgebra.BLAS.gemm!(tA::Char, tB::Char, α::Number, A::NextLAMatrix, B::NextLAMatrix, β::Number, C::NextLAMatrix) = LinearAlgebra.BLAS.gemm!(tA, tB, α, A.data, B.data, β, C.data)
 LinearAlgebra.BLAS.syrk!(tA::Char, tC::Char, α::Number, A::NextLAMatrix, β::Number, C::NextLAMatrix) = LinearAlgebra.BLAS.syrk!(tA, tC, α, A.data, β, C.data)
 LinearAlgebra.BLAS.herk!(tA::Char, tC::Char, α::Number, A::NextLAMatrix, β::Number, C::NextLAMatrix) = LinearAlgebra.BLAS.herk!(tA, tC, α, A.data, β, C.data)

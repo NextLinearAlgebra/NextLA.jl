@@ -9,7 +9,7 @@
         mi = min(r, m)  # rows from A2 for this column
         alpha = @inbounds A1[r, r]
         alphar, alphai = real(alpha), imag(alpha)
-        xnorm_sq = zero(_hh_acc(real(T)))   # Float32 for Float16 (B37)
+        xnorm_sq = zero(_hh_acc(real(T)))
         for p in 1:mi
             vp = @inbounds A2[p, r]
             xnorm_sq += _hh_acc(real(T))(real(vp))^2 + _hh_acc(real(T))(imag(vp))^2
@@ -56,7 +56,7 @@
         if i > 1
             for p in 1:i-1
                 acc = zero0
-                for q in 1:min(ii + p - 1, m)   # column ii+p-1 of V only down to its diagonal (PLASMA core_zpemv's trapezoid)
+                for q in 1:min(ii + p - 1, m)
                     acc += Complex(real(@inbounds A2[q, ii+p-1]), -imag(@inbounds A2[q, ii+p-1])) * @inbounds A2[q, r]
                 end
                 @inbounds T_matrix[p, r] = (-tau_val) * acc

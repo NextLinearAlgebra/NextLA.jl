@@ -2,6 +2,9 @@
 
 test_params(n = "order of A", tile = "tile size (at most 32, divides n)")   # the number options it takes (--params)
 
+# The row order p, with A[p, :] = P A, of the permutation matrix P that tile_lu_factor! returns.
+_lu_tiled_rows(P) = [something(findfirst(isone, r), 0) for r in eachrow(Array(P))]
+
 # Signed SPD (built in Float32) with rows shuffled inside each tile, and the shuffle q: the in-tile pivoting must undo it.
 function _lu_tiled_shuffled(T, N, tile)
     q = reduce(vcat, [(t - 1) * tile .+ randperm(tile) for t in 1:(N ÷ tile)]; init=Int[])
@@ -22,11 +25,10 @@ _lu_tiled_kinds(T, tile) = tile == 1 ? (T <: Complex ? () : (:dominant,)) :
             kind in _lu_tiled_kinds(T, tile)
         A0, q = kind == :shuffled ? _lu_tiled_shuffled(T, N, tile) :
                 kind == :dominant ? (rand(T, N, N) + T(N) * I, nothing) : (randsvd(T, N, N; cond=1e3), nothing)
-        Af, p, info = NextLA.tile_lu_factor!(ArrayType(copy(A0)), tile)
+        Af, P = NextLA.tile_lu_factor!(ArrayType(copy(A0)), tile)
         synchronize(Af)
-        A = Array(Af)
-        @test info == 0
-        @test p isa Vector{Int} && sort(p) == 1:N
+        A, p = Array(Af), _lu_tiled_rows(P)
+        @test sort(p) == 1:N && count(!iszero, Array(P)) == N   # a permutation matrix
         kind == :shuffled && @test p == invperm(q)
         @test lu_ratio(UnitLowerTriangular(A), UpperTriangular(A), A0[p, :]; eps=Float64(eps(real(T)))) <= LAPACK_TEST_THRESHOLD
         T === Float16 && @test _lu_tiled_backward_error(UnitLowerTriangular(A), UpperTriangular(A), A0[p, :]) <= 8 * sqrt(N) * eps(Float16) / 2
@@ -38,29 +40,15 @@ _lu_tiled_kinds(T, tile) = tile == 1 ? (T <: Complex ? () : (:dominant,)) :
                 valid = (N, t) -> t > 32 ? "the tile is at most 32" : N % t != 0 ? "the tile must divide n" : true),
             kind in (:dominant, :shuffled)
         A0, q = kind == :shuffled ? _lu_tiled_shuffled(T, N, tile) : (rand(T, N, N) + T(N) * I, collect(1:N))
-        Af, p, info = NextLA.tile_lu_factor!(ArrayType(copy(A0)), tile)
+        Af, P = NextLA.tile_lu_factor!(ArrayType(copy(A0)), tile)
         synchronize(Af)
-        A = Array(Af)
-        @test info == 0
+        A, p = Array(Af), _lu_tiled_rows(P)
         @test p == invperm(q)
         @test lu_ratio(UnitLowerTriangular(A), UpperTriangular(A), A0[p, :]; eps=Float64(eps(T))) <= LAPACK_TEST_THRESHOLD
         T === Float16 && @test _lu_tiled_backward_error(UnitLowerTriangular(A), UpperTriangular(A), A0[p, :]) <= 8 * sqrt(N) * eps(Float16) / 2
     end
 
-    @testset "a zero pivot is reported through info" begin
-        @test NextLA.tile_lu_factor!(ArrayType(zeros(Float32, 8, 8)), 4)[3] == 1
-    end
-
-    @testset "a work-group past 32 × 32 is refused" begin
-        @test_throws ArgumentError NextLA.tile_lu_factor!(ArrayType(rand(Float32, 66, 66) + 66I), 33)
-    end
-
     @testset "the tile size must divide the matrix" begin
-        @test_throws ArgumentError NextLA.tile_lu_factor!(ArrayType(rand(Float32, 16, 16) + 16I), 5)
+        @test_throws AssertionError NextLA.tile_lu_factor!(ArrayType(rand(Float32, 16, 16) + 16I), 5)
     end
-end
-
-# The CPU backend is refused (its path gives wrong numbers; KNOWN_ISSUES.md).
-cpu_wanted() && @testset "tile_lu_factor! refuses the CPU backend" begin
-    @test_throws ArgumentError NextLA.tile_lu_factor!(rand(Float64, 16, 16) + 16I, 4)
 end

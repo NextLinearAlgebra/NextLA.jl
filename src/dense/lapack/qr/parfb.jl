@@ -68,15 +68,10 @@ true
 """
 function parfb!(side::Char, trans::Char, direct::Char, storev::Char, m1::Integer, n1::Integer, m2::Integer, n2::Integer, k::Integer, l::Integer, 
                 A1::AbstractMatrix{T}, A2::AbstractMatrix{T}, V::AbstractMatrix{T}, T_mat::AbstractMatrix{T}, work::AbstractMatrix{T}) where {T}
-    side, trans, direct, storev = uppercase(side), uppercase(trans), uppercase(direct), uppercase(storev)   # flags in either case, as BLAS and LAPACK take them
+    side, trans, direct, storev = uppercase(side), uppercase(trans), uppercase(direct), uppercase(storev)
 
-    if side != 'L' && side != 'R'
-        throw(ArgumentError("illegal value of side"))
-    end
-
-    if trans != 'N' && trans != 'C' && trans != 'T'
-        throw(ArgumentError("illegal value of trans"))
-    end
+    LinearAlgebra.LAPACK.chkside(side)
+    LinearAlgebra.LAPACK.chktrans(trans)
 
     if direct != 'F' && direct != 'B'
         throw(ArgumentError("illegal value of direct"))
@@ -110,7 +105,6 @@ function parfb!(side::Char, trans::Char, direct::Char, storev::Char, m1::Integer
         throw(ArgumentError("illegal value of l"))
     end
 
-    # Quick return if any dimension is zero (m2 too: work is not formed then, as in LAPACK dtprfb and PLASMA core_zparfb)
     if m1 == 0 || n1 == 0 || m2 == 0 || n2 == 0 || k == 0
         return
     end
@@ -264,7 +258,7 @@ true
 ```
 """
 function parfb!(side::Char, trans::Char, direct::Char, storev::Char, A1::AbstractMatrix{T}, A2::AbstractMatrix{T}, V::AbstractMatrix{T}, T_mat::AbstractMatrix{T}) where {T}
-    side, trans, direct, storev = uppercase(side), uppercase(trans), uppercase(direct), uppercase(storev)   # flags in either case, as BLAS and LAPACK take them
+    side, trans, direct, storev = uppercase(side), uppercase(trans), uppercase(direct), uppercase(storev)
     # Determine dimensions
     m1, n1 = size(A1)
     m2, n2 = size(A2)

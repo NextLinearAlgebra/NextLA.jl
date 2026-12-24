@@ -13,7 +13,7 @@ generally do not, and `oneArray(::Matrix{Float64})` throws rather than falling
 back. So this asks the device instead of assuming anything about the backend.
 """
 function supports_float64(ArrayType)
-    # NEXTLA_TEST_NO_FLOAT64=1: every GPU backend behaves as one without Float64 (to check the Metal path).
+    # NEXTLA_TEST_NO_FLOAT64=1: every GPU backend behaves as one without Float64 (a check without such a GPU).
     ArrayType !== Array && get(ENV, "NEXTLA_TEST_NO_FLOAT64", "0") == "1" && return false
     try
         # invokelatest: the backend package is loaded dynamically, so a direct call hits a world-age error.
@@ -30,18 +30,31 @@ end
     backend_types(ArrayType, types)
 
 The types of `types` a backend can hold: all of them, or without Float64 and ComplexF64 on a device
-without Float64 (Metal); then only those chosen with `--types` (test_types).
+without Float64 (some integrated GPUs); then only those chosen with `--types` (test_types).
 """
 backend_types(ArrayType, types) =
     test_types(supports_float64(ArrayType) ? Tuple(types) : Tuple(T for T in types if real(T) !== Float64))
 
-"""
-    has_device_potrf(name)
+# The one switch for the CPU: gemm!, gemmEx!, syrk!, _syrk_dispatch!, trsm!, trmm!, potrf!, getrf_nopiv! and
+# GEMM_ADD!/GEMM_SUB! have no CPU methods, so they and the routines that call them are tested on GPUs only.
+# Once the source has CPU methods for them, set this to true.
+const BLAS_ON_CPU = false
 
-Whether the backend `name` has a single-matrix `potrf!`: the CPU, CUDA and AMDGPU do; Metal's
-throws ArgumentError (ext/metal/potrf.jl) and oneAPI has only the batched one (ext/oneapi/potrf.jl).
 """
-has_device_potrf(name) = name in ("CPU", "CUDA", "AMDGPU")
+    blas_backends(names = ("CUDA", "AMDGPU"))
+
+The available backends for a test of the routines above, or of a routine that calls them: those of
+`names`, the GPUs whose extension has the methods it needs, and the CPU when `BLAS_ON_CPU` is true.
+"""
+blas_backends(names = ("CUDA", "AMDGPU")) =
+    filter(b -> b[1] in names || (BLAS_ON_CPU && b[1] == "CPU"), available_backends())
+
+"""
+    blas_cpu_wanted()
+
+Whether the CPU-only tests of those routines run: `BLAS_ON_CPU` is true and the CPU is wanted.
+"""
+blas_cpu_wanted() = BLAS_ON_CPU && cpu_wanted()
 
 # Backends asked for with --backends, as lowercase names; empty means every available backend.
 _wanted_backends() =
@@ -111,7 +124,6 @@ function available_gpu_backends()
         ("CUDA", :CUDA, :CuArray, :functional),
         ("AMDGPU", :AMDGPU, :ROCArray, :functional),
         ("oneAPI", :oneAPI, :oneArray, :functional),
-        ("Metal", :Metal, :MtlArray, :functional),
     ]
     debug = get(ENV, "NEXTLA_GPU_DEBUG", "0") == "1"
     wanted = _wanted_backends()
@@ -124,8 +136,8 @@ function available_gpu_backends()
             # Check the backend is functional (invokelatest avoids world-age errors).
             if Base.invokelatest(getproperty(pkg, func_sym))
                 AT = getproperty(pkg, array_sym)
-                # A backend without Float64 (Metal) is kept; its tests take their types from backend_types.
-                # Under NEXTLA_TEST_NO_FLOAT64=1 a CUDA array refuses Float64 data, as a Metal array does.
+                # A backend without Float64 is kept; its tests take their types from backend_types.
+                # Under NEXTLA_TEST_NO_FLOAT64=1 a CUDA array refuses Float64 data, as such a device does.
                 if name == "CUDA" && get(ENV, "NEXTLA_TEST_NO_FLOAT64", "0") == "1"
                     Core.eval(pkg, :((::Type{CuArray})(x::AbstractArray{<:Union{Float64, ComplexF64}}) =
                         throw(ArgumentError("no Float64 on this device (NEXTLA_TEST_NO_FLOAT64=1)"))))

@@ -8,7 +8,7 @@
         r = ii + i - 1
         alpha = @inbounds A1[r, r]
         alphar, alphai = real(alpha), imag(alpha)
-        xnorm_sq = zero(_hh_acc(real(T)))   # Float32 for Float16 (B37)
+        xnorm_sq = zero(_hh_acc(real(T)))
         for p in 1:m
             vp = @inbounds A2[p, r]
             xnorm_sq += _hh_acc(real(T))(real(vp))^2 + _hh_acc(real(T))(imag(vp))^2

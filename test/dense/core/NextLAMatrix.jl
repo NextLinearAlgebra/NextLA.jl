@@ -18,8 +18,6 @@ cpu_wanted() && @testset "NextLAMatrix [CPU]" begin
     # The forwarded BLAS calls give exactly what BLAS gives on the raw matrices.
     @testset "BLAS wrappers, $T" for T in test_types(TEST_TYPES)
         A, B, C = rand(T, 4, 4), rand(T, 4, 4), rand(T, 4, 4)
-        y = copy(B); BLAS.axpy!(T(2), _nlm(copy(A)), _nlm(y))
-        @test y == reshape(BLAS.axpy!(T(2), vec(copy(A)), vec(copy(B))), 4, 4)
         c = copy(C); BLAS.gemm!('N', 'T', T(2), _nlm(A), _nlm(B), T(0.5), _nlm(c))
         @test c == BLAS.gemm!('N', 'T', T(2), A, B, T(0.5), copy(C))
         c = copy(C); BLAS.syrk!('U', 'N', T(2), _nlm(A), T(0.5), _nlm(c))

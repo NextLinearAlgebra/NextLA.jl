@@ -1,13 +1,8 @@
 function ttmqr!(side::Char, trans::Char, m1::Integer, n1::Integer, m2::Integer, n2::Integer, k::Integer, ib::Integer, A1::AbstractMatrix{T}, A2::AbstractMatrix{T}, V::AbstractMatrix{T}, T_mat::AbstractMatrix{T}, work::AbstractVector{T}) where {T}
-    side, trans = uppercase(side), uppercase(trans)   # flags in either case, as BLAS and LAPACK take them
+    side, trans = uppercase(side), uppercase(trans)
     # check input arguments
-    if side != 'L' && side != 'R'
-        throw(ArgumentError("illegal value of side"))
-    end
-
-    if trans != 'N' && trans != 'C' && trans != 'T'
-        throw(ArgumentError("illegal value of trans"))
-    end
+    LinearAlgebra.LAPACK.chkside(side)
+    LinearAlgebra.LAPACK.chktrans(trans)
 
     if m1 < 0 
         throw(ArgumentError("illegal value of m1"))
@@ -66,7 +61,7 @@ function ttmqr!(side::Char, trans::Char, m1::Integer, n1::Integer, m2::Integer, 
             mi = kb
             mi2 = min(i + kb - 1, m2)
             ic = i
-            l = min(kb, max(0, m2 - i + 1))   # PLASMA core_zttmqr's min(kb, max(0, M2-i)) with i 0-based
+            l = min(kb, max(0, m2 - i + 1))
             # Workspace as kb x ni
             W = reshape(@view(work[1:kb*ni]), kb, ni)
             parfb!('L', trans, 'F', 'C', mi, ni, mi2, ni2, kb, l,
@@ -80,7 +75,7 @@ function ttmqr!(side::Char, trans::Char, m1::Integer, n1::Integer, m2::Integer, 
             ni = kb
             ni2 = min(i + kb - 1, n2)
             jc = i
-            l = min(kb, max(0, n2 - i + 1))   # PLASMA core_zttmqr's min(kb, max(0, N2-i)) with i 0-based
+            l = min(kb, max(0, n2 - i + 1))
             # Workspace as mi x kb
             W = reshape(@view(work[1:mi*kb]), mi, kb)
             parfb!('R', trans, 'F', 'C', mi, ni, mi2, ni2, kb, l,
@@ -135,7 +130,7 @@ true
 """
 function ttmqr!(side::Char, trans::Char, A1::AbstractMatrix{T}, A2::AbstractMatrix{T},
          V::AbstractMatrix{T}, T_matrix::AbstractMatrix{T}) where T
-    side, trans = uppercase(side), uppercase(trans)   # flags in either case, as BLAS and LAPACK take them
+    side, trans = uppercase(side), uppercase(trans)
     m1, n1 = size(A1)
     m2, n2 = size(A2)
     ib = size(T_matrix, 1)

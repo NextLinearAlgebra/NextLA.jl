@@ -5,6 +5,10 @@ include(joinpath(@__DIR__, "matrices.jl"))   # spd, diagdom, randsvd, graded
 
 # Backends: every available one, or those given with --backends.
 const MXP_BACKENDS = available_backends()
+# Those with the GEMM, SYRK, solve and factorizations of the mixed routines: GEMM, solve and multiply on NVIDIA and AMD
+# GPUs; SYRK, Cholesky and LU on NVIDIA GPUs.
+const MXP_BLAS_BACKENDS = blas_backends()
+const MXP_CUDA_BACKENDS = blas_backends(("CUDA",))
 @info "Mixed-precision test backends" backends=first.(MXP_BACKENDS)
 
 const MXP_LAMBDA = 8
