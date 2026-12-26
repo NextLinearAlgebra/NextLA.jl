@@ -23,7 +23,7 @@ What is in progress in NextLA.jl.
 
 | | Routine | State | Branch |
 |:-:|:--|:--|:--|
-| 🟡 | getrf, partial pivoting on a GPU | `lu_base!` up to n = 32; `tile_lu_factor!` pivots only within a tile | — |
+| 🟡 | getrf, partial pivoting on a GPU | `tile_lu_factor!` pivots only within a tile | — |
 | 🟡 | tile LU kernels (getrf_incpiv, gessm, ssssm) | used inside `tile_lu_factor!`; no pivoting across tiles | — |
 
 ## QR
