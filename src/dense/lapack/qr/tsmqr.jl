@@ -3,12 +3,8 @@
 """
     tsmqr!(side, trans, m1, n1, m2, n2, k, ib, A1, A2, V, T, work)
 
-Apply orthogonal matrix Q (or Q^H) stored as compact WY representation to 
-a triangular-pentagonal matrix [A1; A2].
-
-This routine applies a block orthogonal transformation represented in compact
-WY form (stored in V and T) to the combined matrix [A1; A2] where A1 is 
-triangular and A2 is pentagonal.
+Apply the orthogonal matrix Q (or Q^H) of `tsqrt!`, stored in compact WY form in V and T,
+to the pair [A1; A2] from the left or [A1 A2] from the right. A1 and A2 are general matrices.
 
 # Arguments
 - `side`: Character indicating side of multiplication
@@ -17,28 +13,24 @@ triangular and A2 is pentagonal.
 - `trans`: Character indicating whether to transpose Q  
   - 'N': Apply Q (no transpose)
   - 'C': Apply Q^H (conjugate transpose)
-  - 'T': Apply Q^T (transpose, same as 'C' for complex)
-- `m1`, `n1`: Dimensions of triangular matrix A1
-- `m2`, `n2`: Dimensions of pentagonal matrix A2  
+  - 'T': Same as 'C', also for complex types
+- `m1`, `n1`: Dimensions of A1
+- `m2`, `n2`: Dimensions of A2; n2 = n1 for side = 'L', m2 = m1 for side = 'R'
 - `k`: Number of elementary reflectors (columns of V)
 - `ib`: Block size for compact WY representation
-- `A1`: Triangular part of the matrix (modified in-place)
-- `A2`: Pentagonal part of the matrix (modified in-place)
-- `V`: Matrix containing reflector vectors
-- `T`: Upper triangular block reflector coefficient matrix  
-- `work`: Workspace array
-
+- `A1`, `A2`: The matrices to transform (modified in-place)
+- `V`: The reflector vectors, A2 after `tsqrt!`
+- `T`: Block reflector coefficients from `tsqrt!`
+- `work`: Workspace vector, at least ib*n1 long for side = 'L' and m1*ib for side = 'R'
 
 # Algorithm
-The transformation Q is applied using the compact WY representation:
-Q = I - V * T * V^H
+Each block of reflectors is applied as I - [I; V] * T * [I; V]^H.
 
 The algorithm processes the reflectors in blocks of size ib, applying
 each block using efficient matrix operations (parfb! routine).
 
 # Input Validation  
-Validates all dimension parameters and leading dimension requirements
-for proper matrix storage and computation.
+Dimensions that are negative or do not match throw `ArgumentError`. Returns `nothing`.
 
 # Notes
 This is a core computational routine for applying orthogonal transformations
@@ -144,11 +136,10 @@ end
 """
     tsmqr!(side, trans, A1, A2, V, T)
     
-Apply orthogonal matrix Q (stored in compact WY form) to triangular-pentagonal matrices.
+Apply the orthogonal matrix Q of `tsqrt!` to the pair [A1; A2] or [A1 A2].
 
 This is a high-level interface that automatically determines dimensions and
-allocates workspace for applying block orthogonal transformations to the
-combined matrix [A1; A2].
+allocates workspace.
 
 # Arguments
 - `side`: Character indicating multiplication side
@@ -156,12 +147,10 @@ combined matrix [A1; A2].
   - 'R': Apply Q from right ([A1 A2]*Q or [A1 A2]*Q^H)
 - `trans`: Character indicating transpose operation
   - 'N': Apply Q (no transpose)
-  - 'C': Apply Q^H (conjugate transpose)
-- `A1`: Triangular part of matrix (modified in-place)
-- `A2`: Pentagonal part of matrix (modified in-place)
-- `V`: Matrix containing elementary reflector vectors
-- `T`: Upper triangular block reflector coefficient matrix. The block size is
-  `ib = size(T, 1)`.
+  - 'C': Apply Q^H (conjugate transpose); 'T' does the same, also for complex types
+- `A1`, `A2`: The matrices to transform (modified in-place)
+- `V`: The reflector vectors, A2 after `tsqrt!`
+- `T`: Block reflector coefficients from `tsqrt!`. The block size is `ib = size(T, 1)`.
 
 # Returns
 - `nothing`. `A1` and `A2` are transformed in place.
@@ -173,9 +162,7 @@ combined matrix [A1; A2].
 - Otherwise throws `ArgumentError`
 
 # Algorithm
-Uses blocked approach to apply the orthogonal transformation Q = I - V*T*V^H
-efficiently. The compact WY representation enables high-performance 
-matrix-matrix operations instead of multiple vector operations.
+Applies the reflectors in blocks of ib with matrix-matrix products (parfb! routine).
 
 # Examples
 ```jldoctest

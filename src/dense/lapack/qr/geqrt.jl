@@ -2,16 +2,16 @@
     geqrt!(m, n, ib, A, T_matrix, tau, work)
 
 Compute blocked QR factorization of an m-by-n matrix A using block size ib.
-The matrix A is overwritten with the Q and R factors, and T contains the 
-triangular factor of the block reflector.
+R is written into the upper triangle of A, the Householder vectors that define Q below it, and
+T_matrix holds the triangular factors of the block reflectors.
 
 # Arguments
 - `m`: Number of rows in matrix A
 - `n`: Number of columns in matrix A
 - `ib`: Block size for the factorization (must be > 0 if m,n > 0)
-- `A`: Input matrix (m × n), modified in place to contain Q and R factors
-- `T`: Output triangular block reflector matrix (ib × n)
-- `tau`: Output vector of scalar factors (length n)
+- `A`: Input matrix (m × n), modified in place to contain R and the Householder vectors
+- `T_matrix`: Output triangular block reflector matrix (ib × n)
+- `tau`: Output vector of scalar factors (length min(m,n))
 - `work`: Workspace vector (length ib × n)
 
 # Algorithm
@@ -73,7 +73,7 @@ end
 Helper function for blocked QR factorization. Computes A = Q*R where Q is orthogonal and R is upper triangular.
 
 # Arguments
-- `A`: Input matrix (m × n), modified in place to contain R in upper triangle and Q factors below
+- `A`: Input matrix (m × n), modified in place to contain R in the upper triangle and the Householder vectors below
 - `T`: Output matrix (ib × n) for the block reflector factors, filled in place.
   The block size is `ib = size(T, 1)`.
 

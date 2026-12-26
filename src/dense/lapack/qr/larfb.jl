@@ -3,38 +3,29 @@ _larfb_vendor!(side, trans, m, n, k, V, T_mat, C, work) = false
 """
     larfb!(side, trans, direct, storev, m, n, k, v, ldv, t, c, work)
 
-Applies complex block reflector H or its transpose H^H to m-by-n matrix C from either the left or the right
-Implemented with Julia internal functions for matrix multiplication
+Apply the block reflector H or its conjugate transpose H^H to the m-by-n matrix C, from the left or the right.
+Only forward, columnwise reflectors are implemented.
 
 # Arguments
-- 'side': 
-    - 'L' : apply H or H^H from the left
-    - 'R' : apply H or H^H from the right
-- 'trans': 
-    - 'N' : apply H
-    - 'C' : apply H^H
-- 'direct':  indicates how H is formed from product of elementary reflectors
-    - 'F' : H = H(1) H(2) ... H(k) (Forward); the only value implemented
-    - 'B' : H = H(k) ... H(2) H(1) (Backward); not implemented, throws `ArgumentError`
-- 'storev': indcicates how the vectors which define the elementary reflectors are stored
-    - 'C' : columnwise; the only value implemented
-    - 'R' : rowwise; not implemented, throws `ArgumentError`
-- 'm': the number of rows of matrix c
-- 'n': the number of columns of matrix c
-- 'k': the order of marix t (= the number of elementary reflectors whose roduct defines the block reflector)
-- 'v': dimension 
-        - (ldv, k) if storev = 'C'
-        - (ldv, m) if storev = 'R' and side = 'L'
-        - (ldv, n) if storev = 'R' and side = 'R'
-- 'ldv': the leading dimension of array v
-    - if storev = 'C' and side = 'L', ldv >= max(1,m)
-    - if storev = 'C' and side = 'R', ldv >= max(1,n)
-    - if storev = 'R', ldv >= k
-- 't': dimension (ldv, k), the triangular k-by-k matrix t in representation of the block reflector
-- 'c': 
-    - on entry m-by-n matrix
-    - on exit, overwritten by H*C or H^H*C or C*H or C*H^H
-- 'work': dimension (ldwork, k)
+- `side`:
+    - 'L': apply H or H^H from the left
+    - 'R': apply H or H^H from the right
+- `trans`:
+    - 'N': apply H
+    - 'C': apply H^H; 'T' does the same, also for complex types
+- `direct`: how H is formed from the elementary reflectors
+    - 'F': H = H(1) H(2) ... H(k) (Forward); the only value implemented
+    - 'B': H = H(k) ... H(2) H(1) (Backward); not implemented, throws `ArgumentError`
+- `storev`: how the vectors of the elementary reflectors are stored
+    - 'C': columnwise; the only value implemented
+    - 'R': rowwise; not implemented, throws `ArgumentError`
+- `m`, `n`: the numbers of rows and columns of C
+- `k`: the number of elementary reflectors
+- `v`: the reflector vectors, m-by-k for side = 'L' and n-by-k for side = 'R'
+- `ldv`: not used
+- `t`: the upper triangular k-by-k factor of the block reflector
+- `c`: the m-by-n matrix, overwritten by H*C, H^H*C, C*H or C*H^H
+- `work`: workspace, at least n-by-k for side = 'L' and m-by-k for side = 'R'
 """
 function larfb!(side::Char, trans::Char, direct::Char, storev::Char, m::Integer, n::Integer, k::Integer, V::AbstractMatrix{T}, ldv::Integer, T_mat::AbstractMatrix{T}, C::AbstractMatrix{T}, work::AbstractMatrix{T}) where {T}
     side, trans, direct, storev = uppercase(side), uppercase(trans), uppercase(direct), uppercase(storev)
@@ -144,7 +135,7 @@ end
 """
     larfb!(side, trans, direct, storev, V, T, C)
 
-Apply a complex block reflector H or its conjugate transpose H^H to a matrix C.
+Apply a block reflector H or its conjugate transpose H^H to a matrix C.
 
 This is a high-level interface that automatically computes required dimensions
 and allocates workspace for the block reflector application.
@@ -161,7 +152,7 @@ block reflector coefficient matrix.
   - 'R': Apply H from the right (C*H or C*H^H)
 - `trans`: Character specifying which form to apply
   - 'N': Apply H (no conjugate transpose)
-  - 'C': Apply H^H (conjugate transpose)
+  - 'C': Apply H^H (conjugate transpose); 'T' does the same, also for complex types
 - `direct`: Character indicating how H is formed from elementary reflectors
   - 'F': H = H(1) H(2) ... H(k) (Forward); the only value implemented
   - 'B': H = H(k) ... H(2) H(1) (Backward); not implemented, throws `ArgumentError`
@@ -177,9 +168,6 @@ Applies the block reflector efficiently by:
 1. Computing W = C^H * V (or W = C * V for right multiplication)  
 2. Multiplying by the triangular matrix T: W := W * T (or W * T^H)
 3. Applying rank-k update: C := C - V * W^H (or C - W * V^H)
-
-The algorithm exploits the triangular structure of the reflector matrix
-to minimize computational cost.
 
 # Examples
 ```jldoctest

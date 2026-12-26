@@ -3,13 +3,14 @@ lu_recursive_mxp!(::TransposedMixedPrec, block_size::Integer=2048) =
                         "from the transposed matrix, or factor A and solve with trans = 'T'"))
 
 """
-    lu_recursive_mxp!(A::FullMixedPrec{T}, threshold::Int) where T
+    lu_recursive_mxp!(A::FullMixedPrec, block_size::Int = 2048)
 
 LU factorization without pivoting, `A = L * U`, in place on the recursive block form.
 At each level: the top-left block is factored recursively, `A12` and `A21` are solved against it,
-and `A22 -= A21 * A12` (`gemm_recursive_mxp!`, using both blocks' scales, fix D) is factored recursively. A leaf is factored by
-cuSOLVER `getrf` without pivoting (fix C), so `A` must not need pivoting (e.g. diagonally dominant); a zero pivot
-throws `ZeroPivotException`. A scaled leaf has its L part divided by the scale after factoring (fix D). Updates
+and `A22 -= A21 * A12` (`gemm_recursive_mxp!`, using both blocks' scales) is factored recursively. A leaf is factored by
+`lu_recursive!` with `block_size`, without pivoting, so `A` must be on an NVIDIA GPU and must not need pivoting
+(e.g. diagonally dominant); a zero pivot throws `ZeroPivotException`. A scaled leaf has its L part divided by the
+scale after factoring. Updates
 into `Float16` blocks sum in `Float16`. Returns `A`.
 """
 function lu_recursive_mxp!(A::FullMixedPrec{T_Base}, block_size::Int=2048) where {T_Base}

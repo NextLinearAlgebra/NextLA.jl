@@ -83,10 +83,8 @@ end
 """
     tsqrt!(m, n, ib, A1, A2, T, tau, work)
 
-Compute the QR factorization of an (m+n)-by-n triangular-pentagonal matrix
-using the compact WY representation.
-
-This routine computes the QR factorization of a triangular-pentagonal matrix:
+Compute the QR factorization of an (n+m)-by-n matrix with a triangle on top of a
+rectangle, using the compact WY representation:
     [ A1 ]
     [ A2 ]
 where A1 is n-by-n upper triangular and A2 is m-by-n general.
@@ -97,8 +95,8 @@ The factorization has the form:
 where Q is orthogonal and R is upper triangular.
 
 # Arguments
-- `m`: Number of rows of the pentagonal part A2
-- `n`: Number of columns of the triangular-pentagonal matrix  
+- `m`: Number of rows of A2
+- `n`: Number of columns of A1 and A2
 - `ib`: Block size for the compact WY representation
 - `A1`: n×n upper triangular matrix (modified in-place)
 - `A2`: m×n general matrix (modified in-place) 
@@ -108,7 +106,7 @@ where Q is orthogonal and R is upper triangular.
 
 # Algorithm
 The algorithm proceeds in blocks of size ib:
-1. For each block, generate elementary reflectors to zero the pentagonal part
+1. For each block, generate elementary reflectors to zero that part of A2
 2. Apply reflectors to remaining columns using efficient block updates
 3. Store reflector coefficients in compact WY form in matrix T
 
@@ -157,7 +155,7 @@ end
 """
     tsqrt!(A1, A2, T)
     
-Compute QR factorization of a triangular-pentagonal matrix using block algorithm.
+Compute the QR factorization of a triangle on top of a rectangle with a block algorithm.
 
 This is a high-level interface that automatically allocates workspace and
 computes the QR factorization of the combined matrix [A1; A2] where A1 is
@@ -167,7 +165,7 @@ upper triangular and A2 is general.
 - `A1`: n×n upper triangular matrix (modified in-place to store R factor)
 - `A2`: m×n general matrix (modified in-place to store reflector vectors)
 - `T`: ib×n matrix, filled in place with the block reflector coefficients.
-  The block size is `ib = size(T, 1)` (typically 32-64 for good performance).
+  The block size is `ib = size(T, 1)`.
 
 # Returns
 - `nothing`. `A1` holds R, `A2` holds the reflector vectors and `T` holds the

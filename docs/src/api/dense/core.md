@@ -10,8 +10,8 @@ Types and helpers in `src/dense/core` that the rest of NextLA builds on.
 
 `NextLAMatrix(data)` (or `NextLAMatrix{T}(data)`) wraps a dense matrix so that `LinearAlgebra.lu!` on
 it runs NextLA's own pivoted LU ([`getrf2!`](@ref)) for `Float32`, `Float64`, `ComplexF32` and
-`ComplexF64`, and `LinearAlgebra.BLAS.axpy!` runs NextLA's `axpy!`. The BLAS calls `gemm!`, `syrk!`,
-`herk!`, `syr2k!` and `her2k!` on it pass the wrapped matrix to the system BLAS.
+`ComplexF64`. The `LinearAlgebra.BLAS` calls `gemm!`, `syrk!`, `herk!`, `syr2k!` and `her2k!` on it pass the
+wrapped matrix to the system BLAS.
 
 ```jldoctest
 using NextLA, LinearAlgebra

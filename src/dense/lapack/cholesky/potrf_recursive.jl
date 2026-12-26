@@ -11,7 +11,8 @@ The recursion splits `A` into a 2x2 block scheme, at the largest power of two be
 and stops once a sub-block is `block_size` or smaller, at which point it falls back to
 [`potrf!`](@ref). The panel solve and the rank-k update call `trsm!` and `syrk!` of the GPU
 library. `Float16` takes [`trxm_recursive!`](@ref) and [`syrk_recursive!`](@ref) instead, as no GPU
-library has these two in `Float16`.
+library has these two in `Float16`. `A` must be on an NVIDIA GPU, or on an AMD GPU for types other than
+`Float16`.
 
 A matrix that is not positive definite throws `PosDefException(k)`, `k` the order of the first
 leading minor that is not, as `LinearAlgebra.cholesky!` does; `A` is then partly factored. A
@@ -73,10 +74,12 @@ function potrf_recursive!(A::AbstractMatrix, block_size::Integer=POTRF_BLOCK_SIZ
 end
 
 """
-    potrf!(A::AnyGPUArray)
+    potrf!(A, uplo='L') -> info
 
-High-level wrapper for Cholesky factorization. Defaults to Lower triangular ('L').
-Handles memory-taxing Float16 spoofing by temporarily casting to Float32.
+Cholesky factorization in place with the GPU library: `L` in the lower triangle for
+`uplo = 'L'`, `U` in the upper triangle for `'U'`. A `Float16` `A` is factored in `Float32`
+and rounded back. `info` is 0, or the order of the first leading minor that is not
+positive definite.
 """
 function potrf!(A::AbstractMatrix{T}, uplo::Char='L') where T
     if eltype(A) == Float16

@@ -16,10 +16,10 @@ _gemm_recursive_mxp_dense(X::AbstractMatrix) = _gemm_recursive_mxp_strided(X) ? 
 
 `C = alpha * A * B + beta * C` in place on the recursive block form of the square matrix `C` (`A` is n×p, `B` is
 p×n). Each block of `C` takes its products from the matching blocks of `A` and `B`; a block's scale
-divides `alpha` (fix B). Operands of another type than the block are converted to the block's type for each
+divides `alpha`. Operands of another type than the block are converted to the block's type for each
 product; updates into `Float16` blocks sum in `Float16`. With `parallel`, the four quadrants run as `@async`
 tasks. An `A` or `B` without strides (`Diagonal`, `Symmetric`, ...) is first copied to a dense matrix. Sizes that do not
-fit throw a `DimensionMismatch`. Returns `C`.
+fit throw a `DimensionMismatch`. `A`, `B` and `C` must be on one NVIDIA or AMD GPU. Returns `C`.
 """
 function gemm_recursive_mxp!(alpha, A::AbstractMatrix, B::AbstractMatrix, beta, C::FullMixedPrec; parallel::Bool=(size(C, 1) > 512))
     _gemm_recursive_mxp_check(A, B, C)

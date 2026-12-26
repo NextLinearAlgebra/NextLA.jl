@@ -1,3 +1,9 @@
+"""
+    syrk!(uplo, trans, alpha, A, beta, C)
+
+`C = alpha * A * Aᵀ + beta * C` for `trans = 'N'`, or `C = alpha * Aᵀ * A + beta * C` for 'T', on the `uplo`
+triangle of `C`, by the SYRK of the GPU library, cuBLAS or rocBLAS. `A` and `C` have one element type.
+"""
 function syrk! end
 function _syrk_dispatch! end
 
@@ -49,9 +55,9 @@ const PARALLEL_THRESHOLD = 4096
     syrk_recursive!(alpha, A, beta, C, threshold=256; uplo='L') -> C
 
 Performs an in-place, nested recursive block symmetric rank-k update
-(`C = alpha*A*Aᵀ + beta*C`), writing the `uplo` triangle, `'L'` or `'U'`. Falls back
-to standard hardware routines using the dispatch helper at the specified base case
-threshold.
+(`C = alpha*A*Aᵀ + beta*C`), writing the `uplo` triangle, `'L'` or `'U'`. Diagonal blocks
+of at most `threshold` rows use the GPU library's SYRK, the blocks beside them its GEMM.
+`A` and `C` must be on an NVIDIA GPU.
 
 # Examples
 ```julia

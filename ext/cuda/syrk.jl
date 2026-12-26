@@ -6,9 +6,12 @@ NextLA.syrk!(uplo::Char, trans::Char, alpha, A::StridedCuVecOrMat{T}, beta, C::S
     _with_contig(Cc -> CUBLAS.syrk!(uplo, trans, alpha, _contig(A), beta, Cc), C)
 
 """
-    _syrk_dispatch!(op::Symbol, alpha::Number, A::CUDA.StridedCuArray, B::CUDA.StridedCuArray, beta::Number, C::CUDA.StridedCuArray)
+    _syrk_dispatch!(op, alpha, A, B, beta, C, uplo='L')
 
-Handles type-conversion and hardware routing for symmetric rank-k updates and general matrix multiplications.
+`op = :SYRK`: `C = alpha * A * Aᵀ + beta * C` on the `uplo` triangle of `C`; `B` is not used.
+`op = :GEMM`: `C = alpha * A * Bᵀ + beta * C`.
+Other types than one common `Float32` or `Float64` are computed in the widest type among them, at least
+`Float32`, and rounded back to the type of `C`.
 """
 function NextLA._syrk_dispatch!(
     op::Symbol,

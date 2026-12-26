@@ -70,8 +70,8 @@ end
 """
     lu_recursive_nopiv!(A::StridedMatrix{T}, b::Integer=LU_BLOCK_SIZE) where {T<:Real} -> A
 
-Recursive unpivoted LU of a real matrix of any shape, in place: `A = L * U` with `L` unit
-lower trapezoidal and `U` upper trapezoidal, packed into `A`. It uses the CPU library.
+Recursive unpivoted LU of a `Float32` or `Float64` matrix of any shape, in place:
+`A = L * U` with `L` unit lower trapezoidal and `U` upper trapezoidal, packed into `A`. It uses the CPU library.
 
 Splits at half the shorter side, factors the left panel over the full height, solves for the
 `U` block to its right and updates the trailing block before recurring into it. Blocks whose

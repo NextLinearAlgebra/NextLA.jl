@@ -4,20 +4,19 @@ CurrentModule = NextLA
 
 # LU
 
-| Routine                                | Pivoting  | Notes                                            |
-|:---------------------------------------|:----------|:-------------------------------------------------|
-| `LinearAlgebra.lu!(::NextLAMatrix)`    | partial (default), complete, row-nonzero or none | `getrf2!` for the default; NextLA's generic loop for the others |
-| [`getrf2!`](@ref)                      | partial   | recursive LAPACK `getrf2`                        |
-| [`lu_recursive!`](@ref)                | none      | recursive, square matrices                       |
-| [`lu_recursive_nopiv!`](@ref)          | none      | recursive, any shape                             |
-| [`lu_base!`](@ref)                      | partial   | single-workgroup kernel for one block            |
-| [`tile_lu_factor!`](@ref)              | partial, within each tile | tiled driver over `lu_base!`                     |
+| Routine                                | Pivoting  | Arrays | Notes                                            |
+|:---------------------------------------|:----------|:-------|:-------------------------------------------------|
+| `LinearAlgebra.lu!(::NextLAMatrix)`    | partial (default), complete, row-nonzero or none | CPU | [`getrf2!`](@ref) for the default; NextLA's generic loop for the others |
+| [`getrf2!`](@ref)                      | partial   | CPU | recursive LAPACK `getrf2`                        |
+| [`lu_recursive!`](@ref)                | none      | NVIDIA GPU | recursive, square matrices                |
+| [`lu_recursive_nopiv!`](@ref)          | none      | CPU | recursive, any shape                             |
+| [`tile_lu_factor!`](@ref)              | partial, within each tile | GPU | tiled                            |
 
 !!! warning
     The unpivoted routines require a matrix that needs no pivoting, e.g. a diagonally dominant
     one. A zero pivot throws `ZeroPivotException`; small pivots are not checked.
 
-The mixed-precision method of `lu_recursive!` for `FullMixedPrec` is under
+The mixed-precision version, [`lu_recursive_mxp!`](@ref MixedPrecision.lu_recursive_mxp!), is under
 [Mixed-precision LAPACK](@ref).
 
 ## Pivoted LU (LAPACK style)
@@ -32,7 +31,7 @@ Filter = x -> !(x isa Function && startswith(String(nameof(x)), "_"))
 
 ```@autodocs
 Modules = [NextLA]
-Pages = [joinpath("lu", "reclu.jl"), joinpath("lu", "lu_base.jl"), joinpath("lu", "lu_tiled.jl")]
+Pages = [joinpath("lu", "lu_recursive.jl"), joinpath("lu", "lu_tiled.jl")]
 Filter = x -> !(x isa Function && startswith(String(nameof(x)), "_"))
 ```
 
@@ -58,7 +57,7 @@ A * X ≈ B
 true
 ```
 
-[`getrf2!`](@ref) called directly returns LAPACK's pivot vector; `laswp` applies those row
+[`getrf2!`](@ref) called directly returns LAPACK's pivot vector; [`laswp`](@ref) applies those row
 interchanges to the right-hand side before the two triangular solves:
 
 ```jldoctest
@@ -74,8 +73,8 @@ _, _, info = getrf2!(F, ipiv, 0)
 
 x = copy(b)
 laswp(x, 1, n, ipiv, 1)                  # x := P * b
-trsm!('L', 'L', 'N', 'U', 1.0, F, x)     # solve L y = P b (unit diagonal)
-trsm!('L', 'U', 'N', 'N', 1.0, F, x)     # solve U x = y
+ldiv!(UnitLowerTriangular(F), x)         # solve L y = P b
+ldiv!(UpperTriangular(F), x)             # solve U x = y
 info == 0 && A * x ≈ b
 
 # output
@@ -83,47 +82,7 @@ info == 0 && A * x ≈ b
 true
 ```
 
-Complete pivoting with [`getc2!`](@ref), which permutes both rows and columns,
-`A[p, q] = L * U`:
-
-```jldoctest
-using NextLA, LinearAlgebra
-
-A = rand(1024, 1024)
-F = getc2!(NextLAMatrix{Float64}(copy(A)), CompletePivoting())
-
-p = LinearAlgebra.LU(F.factors, F.ipiv, 0).p   # row permutation from ipiv
-q = LinearAlgebra.LU(F.factors, F.jpiv, 0).p   # column permutation from jpiv
-UnitLowerTriangular(F.factors) * UpperTriangular(F.factors) ≈ A[p, q]
-
-# output
-
-true
-```
-
-Unpivoted recursive LU of a diagonally dominant matrix, with leaves of at most 512 rows, used to
-solve a system:
-
-```jldoctest
-using NextLA, LinearAlgebra
-
-n = 4096
-A = rand(n, n) + n * I            # diagonally dominant: no pivoting needed
-F = lu_recursive!(copy(A), 512)
-
-b = rand(n, 1)
-x = copy(b)
-trsm!('L', 'L', 'N', 'U', 1.0, F, x)   # solve L y = b (unit diagonal)
-trsm!('L', 'U', 'N', 'N', 1.0, F, x)   # solve U x = y
-A * x ≈ b
-
-# output
-
-true
-```
-
-[`lu_recursive_nopiv!`](@ref) factors a tall panel, here 4096 by 1024; `L` is unit lower
-trapezoidal and `U` square:
+[`lu_recursive_nopiv!`](@ref) factors a tall panel; `L` is unit lower trapezoidal and `U` square:
 
 ```jldoctest
 using NextLA, LinearAlgebra
@@ -132,7 +91,7 @@ m, n = 4096, 1024
 A = rand(m, n)
 A[1:n, :] += m * I                # needs no pivoting
 
-F = lu_recursive_nopiv!(copy(A), 256)
+F = NextLA.lu_recursive_nopiv!(copy(A), 256)
 L = tril(F, -1) + Matrix(I, m, n)
 U = triu(F[1:n, :])
 L * U ≈ A
@@ -142,20 +101,39 @@ L * U ≈ A
 true
 ```
 
-On a GPU the same calls take device arrays. [`tile_lu_factor!`](@ref) runs on a GPU only, with
-tiles of at most 32. This block is not run when the documentation is built:
+The next two need an NVIDIA GPU, so they are not run when the documentation is built. Unpivoted recursive LU of a
+diagonally dominant matrix, used to solve a system:
 
 ```julia
 using NextLA, CUDA, LinearAlgebra
 
 n = 4096
-A = rand(n, n) + n * I
-dF = lu_recursive!(CuArray(A), 1024)       # the leaves go to cuSOLVER, unpivoted
-F = Array(dF)
-UnitLowerTriangular(F) * UpperTriangular(F) ≈ A
+A = CuArray(rand(n, n) + n * I)
+B = CUDA.rand(Float64, n, 16)
 
-B = rand(2048, 2048)
-dG, p, info = tile_lu_factor!(CuArray(B), 32)   # pivoting within each 32×32 tile
-G = Array(dG)
-info == 0 && UnitLowerTriangular(G) * UpperTriangular(G) ≈ B[p, :]
+F = lu_recursive!(copy(A), 1024)
+X = copy(B)
+trxm_recursive!('L', 'L', 'N', 'U', 1.0, 'S', F, X)   # solve L Y = B (unit diagonal)
+trxm_recursive!('L', 'U', 'N', 'N', 1.0, 'S', F, X)   # solve U X = Y
+A * X ≈ B
+
+# output
+
+true
+```
+
+[`tile_lu_factor!`](@ref) pivots within each 32×32 tile and returns the row permutation as a matrix:
+
+```julia
+using NextLA, CUDA, LinearAlgebra
+
+n = 1024
+A = rand(n, n) + n * I
+F, P = tile_lu_factor!(CuArray(A), 32)
+F = Array(F)
+UnitLowerTriangular(F) * UpperTriangular(F) ≈ Array(P) * A
+
+# output
+
+true
 ```

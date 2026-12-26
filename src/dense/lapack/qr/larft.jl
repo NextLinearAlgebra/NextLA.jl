@@ -164,14 +164,17 @@ Form the triangular factor T of a complex block reflector H of order n,
 where H is defined as a product of k elementary reflectors.
 
 The block reflector H has the form:
-H = I - V * T * V^H
+H = I - V * T * V^H for columnwise storage, V n-by-k
+H = I - V^H * T * V for rowwise storage, V k-by-n
 
-where V is n-by-k and contains the elementary reflector vectors, and T is
+where V contains the elementary reflector vectors, and T is
 the k-by-k triangular factor computed by this routine: upper triangular for
 direct = 'F', lower triangular for direct = 'B'.
 
-Implemented as a KernelAbstractions kernel (single work item), runs on any KA backend
-(CPU, CUDA, ROCm, oneAPI, Metal) without CPU copies.
+Implemented as a KernelAbstractions kernel with a single work item, for CPU and GPU arrays.
+
+!!! warning
+    `direct = 'B'` with `storev = 'C'` gives a wrong T for more than one reflector.
 
 # Arguments
 - `direct`: Character indicating the order of the elementary reflectors
@@ -189,21 +192,13 @@ Implemented as a KernelAbstractions kernel (single work item), runs on any KA ba
 Writes T into `T_mat` and returns `nothing`.
 
 # Algorithm
-The algorithm computes T such that H = I - V * T * V^H where each column
-(or row) of V represents an elementary reflector. The triangular structure
-ensures efficient application of the block reflector.
+Column i of T comes from the columns before it (direct = 'F') or after it (direct = 'B').
+For columnwise storage:
+- T[i,i] = tau[i]
+- direct = 'F': T[1:i-1,i] = -tau[i] * T[1:i-1,1:i-1] * V[:,1:i-1]^H * V[:,i]
+- direct = 'B': T[i+1:k,i] = -tau[i] * T[i+1:k,i+1:k] * V[:,i+1:k]^H * V[:,i]
 
-For forward direction (direct='F'):
-- T[i,i] = tau[i] (diagonal elements)
-- T[j,i] = -tau[i] * V[i,j] * T[j,j:i-1] for j < i (upper triangular part)
-
-For backward direction (direct='B'):
-- T[i,i] = tau[i] (diagonal elements)  
-- T[j,i] = -tau[i] * V[j,i] * T[i+1:j,i] for j > i (lower triangular part)
-
-# Notes
-This is the core computational routine for forming block reflector coefficients.
-The matrix T enables efficient application of multiple reflectors simultaneously.
+For rowwise storage, V[p,:] * V[i,:]^H takes the place of V[:,p]^H * V[:,i].
 """
 function larft!(direct::Char, storev::Char, n::Integer, k::Integer, V::AbstractMatrix{T}, tau::AbstractVector{T}, T_mat::AbstractMatrix{T}) where {T}
     direct, storev = uppercase(direct), uppercase(storev)
@@ -226,7 +221,8 @@ reflectors and their scalar factors.
 
 This is a high-level interface that determines n and k from the size of V.
 It writes T into `T_mat` and returns `nothing`. The block reflector H has the form:
-H = I - V * T * V^H
+H = I - V * T * V^H for columnwise storage and H = I - V^H * T * V for rowwise storage.
+`direct = 'B'` with `storev = 'C'` gives a wrong T for more than one reflector.
 
 # Arguments
 - `direct`: Character indicating the order of elementary reflector products
@@ -250,9 +246,8 @@ H = I - V * T * V^H
 - Otherwise throws `ArgumentError`
 
 # Mathematical Background
-The triangular factor T enables efficient block operations. Instead of applying
-k individual reflectors H(1), H(2), ..., H(k), the block reflector 
-H = I - V*T*V^H can be applied in O(n²k) operations rather than O(nk²).
+With T, the k reflectors are applied together by matrix-matrix products instead of one
+after another by matrix-vector products.
 
 # Examples
 ```jldoctest

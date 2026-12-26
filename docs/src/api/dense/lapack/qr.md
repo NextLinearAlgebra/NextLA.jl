@@ -6,29 +6,25 @@ CurrentModule = NextLA
 
 Julia versions of the LAPACK and PLASMA kernels used by tiled QR factorizations. Most routines
 come in two forms: a low-level one with explicit sizes and workspace that mirrors the LAPACK
-signature, and a convenience one that infers them. These routines are not exported, except `parfb!`
-and `pemv!`; call the others as `NextLA.geqrt!`, etc.
+signature, and a convenience one that infers them. These routines are not exported, except `parfb!`;
+call the others as `NextLA.geqrt!`, etc.
 
 | Kernel                     | Purpose                                                            |
 |:---------------------------|:-------------------------------------------------------------------|
-| `larfg!`                   | generate an elementary Householder reflector                       |
-| `larf!`                    | apply one reflector                                                |
 | `larft!`                   | form the triangular factor `T` of a block reflector                |
 | `larfb!`                   | apply a block reflector                                            |
 | `geqr2!`                   | unblocked QR                                                       |
 | `geqrt!`                   | blocked QR with compact-WY `T` factors                             |
 | `unmqr!`                   | apply `Q` or `Qᵀ` from `geqrt!`                                    |
-| `tsqrt!` / `tsmqr!`        | QR of a triangle on top of a square tile, and applying its `Q`     |
+| `tsqrt!` / `tsmqr!`        | QR of a triangle on top of a rectangle, and applying its `Q`       |
 | `ttqrt!` / `ttmqr!`        | QR of a triangle on top of a triangle, and applying its `Q`        |
-| `parfb!`, `pamm!`, `pemv!` | pentagonal block-reflector application and its building blocks     |
-
-Plane (Givens) rotations, `lartg`, are on the [Rotations](@ref) page.
+| `parfb!`, `pamm!`          | apply a block reflector to two tiles, and its matrix products      |
 
 ## Householder reflectors
 
 ```@autodocs
 Modules = [NextLA]
-Pages = ["larfg.jl", "larf.jl", "larft.jl", "larfb.jl"]
+Pages = ["larft.jl", "larfb.jl"]
 Filter = x -> !(x isa Function && startswith(String(nameof(x)), "_"))
 ```
 
@@ -40,11 +36,11 @@ Pages = ["geqr2.jl", "geqrt.jl", "unmqr.jl", "tsqrt.jl", "tsmqr.jl", "ttqrt.jl",
 Filter = x -> !(x isa Function && startswith(String(nameof(x)), "_"))
 ```
 
-## Pentagonal kernels
+## Block reflectors on two tiles
 
 ```@autodocs
 Modules = [NextLA]
-Pages = ["parfb.jl", "pamm.jl", "pemv.jl"]
+Pages = ["parfb.jl", "pamm.jl"]
 Filter = x -> !(x isa Function && startswith(String(nameof(x)), "_"))
 ```
 
@@ -69,7 +65,7 @@ NextLA.geqrt!(F, T)                  # R in triu(F), reflectors below it
 c = reshape(copy(b), m, 1)
 NextLA.unmqr!('L', 'C', F, T, c)     # c := Qᴴ * b
 x = c[1:n, :]
-trsm!('L', 'U', 'N', 'N', 1.0, F[1:n, :], x)   # solve R x = Qᴴ b
+ldiv!(UpperTriangular(F[1:n, :]), x)  # solve R x = Qᴴ b
 norm(A' * (A * x - b)) / norm(A' * b) < 1e-10  # least-squares condition
 
 # output
@@ -178,4 +174,8 @@ dF, dT, dC = CuArray(A), CUDA.zeros(Float64, 64, 1024), CuArray(C)
 NextLA.geqrt!(dF, dT)
 NextLA.unmqr!('L', 'C', dF, dT, dC)       # dC := Qᴴ * C on the GPU
 Array(dC) ≈ qr(A).Q' * C
+
+# output
+
+true
 ```

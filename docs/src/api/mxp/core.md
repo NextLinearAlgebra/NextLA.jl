@@ -5,7 +5,7 @@ CurrentModule = NextLA
 # Mixed-precision core
 
 The `NextLA.MixedPrecision` module, its containers, precision selection and quantization, in
-`src/mxp/core`. Load it with `using NextLA.MixedPrecision`; see the [Mixed precision](@ref) guide
+`src/mxp/core`. Load it with `using NextLA.MixedPrecision`; see the [Mixed precision](@ref manual-mixed-precision) guide
 for concepts and examples.
 
 ```@docs

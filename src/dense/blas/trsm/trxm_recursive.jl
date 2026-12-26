@@ -1,4 +1,17 @@
+"""
+    trsm!(side, uplo, trans, diag, alpha, A, B)
+
+Solve `op(A) * X = alpha * B` for `side = 'L'`, or `X * op(A) = alpha * B` for 'R', with the `uplo` triangle of `A`,
+by the TRSM of the GPU library, cuBLAS or rocBLAS. `B` is overwritten with `X`. `A` and `B` have one element type.
+"""
 function trsm! end
+
+"""
+    trmm!(side, uplo, trans, diag, alpha, A, B, C)
+
+`C = alpha * op(A) * B` for `side = 'L'`, or `C = alpha * B * op(A)` for 'R', with the `uplo` triangle of `A`, by the
+TRMM of the GPU library, cuBLAS or rocBLAS. `C` may be `B`. All three have one element type.
+"""
 function trmm! end
 
 """
@@ -6,7 +19,9 @@ function trmm! end
     GEMM_ADD!(A, B, C::oneAPI.oneDeviceArray, scale::Float32=1.0f0)
 
 Performs a generalized matrix multiplication addition `C = C + scale * A * B`
-using hardware-specific BLAS routines. Handles mixed-precision accumulation safely.
+with the GPU library. `A` and `B` may be a `transpose` or an `adjoint`. When both are `Float16`, the sum is
+taken in `Float32` and rounded back for a `Float16` `C`; otherwise all three must have one element type.
+The oneAPI method takes a `transpose` but no `adjoint`, and always needs one element type.
 """
 function GEMM_ADD!(A, B, C::AnyGPUArray, scale::Float32=1.0f0)
     transA = A isa Transpose ? 'T' : A isa Adjoint ? 'C' : 'N'
@@ -34,7 +49,9 @@ end
     GEMM_SUB!(C::oneAPI.oneDeviceArray, A, B, scale::Float32=1.0f0)
 
 Performs a generalized matrix multiplication subtraction `C = C - scale * A * B`
-using hardware-specific BLAS routines. Handles mixed-precision accumulation safely.
+with the GPU library. `A` and `B` may be a `transpose` or an `adjoint`. When both are `Float16`, the sum is
+taken in `Float32` and rounded back for a `Float16` `C`; otherwise all three must have one element type.
+The oneAPI method takes a `transpose` but no `adjoint`, and always needs one element type.
 """
 function GEMM_SUB!(C::AnyGPUArray, A, B, scale::Float32=1.0f0)
     transA = A isa Transpose ? 'T' : A isa Adjoint ? 'C' : 'N'
@@ -107,7 +124,7 @@ This function supports both solving triangular systems of equations and performi
     - 'U': Take the diagonal as ones, without reading it.
 - `alpha::Number`: Scalar multiplier applied to the operation.
 - `func::Char`: Specifies the function type:
-    - 'S': Solve (TRSM, A * X = alpha * B).
+    - 'S': Solve (TRSM, A * X = alpha * B or X * A = alpha * B).
     - 'M': Multiply (TRMM, Update B = alpha * A * B or alpha * B * A).
 - `A::AbstractMatrix`: The triangular matrix.
 - `B::AbstractMatrix`: The matrix to multiply or solve for.
@@ -116,7 +133,8 @@ This function supports both solving triangular systems of equations and performi
 - Updated matrix `B` after performing the specified operation.
 
 # Implementation Notes
-- The function modifies `B` in place.
+- The function modifies `B` in place. `A` and `B` must have one element type
+  and be on an NVIDIA or AMD GPU.
 - The recursion stops at 256 rows for a solve and at 16 rows for a multiply.
 
 # Examples
@@ -272,7 +290,7 @@ matrices into 2x2 block structure and applies the appropriate sequence of operat
 The recursion follows different orderings based on the operation type:
 1. For forward substitution: A11 → GEMM → A22
 2. For backward substitution: A22 → GEMM → A11
-This ensures numerical stability and correctness of the triangular solve.
+A multiply takes the opposite order of the solve with the same `side` and `uplo`.
 """
 function _trxm_recursive!(func::Char, side::Char, uplo::Char, diag::Char,
     A::AbstractMatrix{T},

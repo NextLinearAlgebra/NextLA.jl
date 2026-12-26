@@ -87,12 +87,12 @@ end
     geqr2!(m, n, A, tau, work)
 
 Compute unblocked QR factorization of an m-by-n matrix A using Householder reflectors.
-The matrix A is overwritten with the Q and R factors.
+R is written into the upper triangle of A, the Householder vectors that define Q below it.
 
 # Arguments
 - `m`: Number of rows in matrix A
 - `n`: Number of columns in matrix A  
-- `A`: Input matrix (m × n), modified in place to contain Q and R factors
+- `A`: Input matrix (m × n), modified in place to contain R and the Householder vectors
 - `tau`: Output vector of scalar factors (length min(m,n))
 - `work`: Workspace vector (length n)
 
@@ -102,8 +102,7 @@ Returns `nothing`. Negative `m` or `n` throws `ArgumentError`.
 Uses Householder reflectors H(i) to zero out elements below the diagonal.
 For each column i, generates H(i) and applies it to remaining columns.
 
-Implemented as a KernelAbstractions kernel (single work item), runs on any KA backend
-(CPU, CUDA, ROCm, oneAPI, Metal) without CPU copies.
+Implemented as a KernelAbstractions kernel with a single work item, for CPU and GPU arrays.
 """
 function geqr2!(m::Integer, n::Integer, A::AbstractMatrix{T}, tau::AbstractVector{T}, work::AbstractVector{T}) where {T}
     if m < 0
@@ -128,7 +127,7 @@ Helper function for unblocked QR factorization using Householder reflectors.
 Allocates the workspace and calls `geqr2!(m, n, A, tau, work)`.
 
 # Arguments  
-- `A`: Input matrix (m × n), modified in place to contain Q and R factors
+- `A`: Input matrix (m × n), modified in place to contain R and the Householder vectors
 - `tau`: Output vector of scalar factors (length min(m,n)), filled in place
 
 # Returns

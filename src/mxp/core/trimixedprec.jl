@@ -57,7 +57,8 @@ end
 """
     TriMixedPrec(A::SymmMixedPrec{T_Base})
 
-Dynamically converts an existing `SymmMixedPrec` matrix structure into a `TriMixedPrec` format.
+The stored triangle of `A` as a `TriMixedPrec`, for example the factor after `potrf_recursive_mxp!`. The blocks are
+shared with `A`, not copied.
 """
 function TriMixedPrec(A::SymmMixedPrec{T_Base}) where {T_Base}
     A.Base !== nothing &&
@@ -70,7 +71,7 @@ end
     reconstruct_matrix(A::TriMixedPrec{T_Base}) -> T_Base matrix
 
 The triangular matrix `A` holds, as one dense `T_Base` matrix on `A`'s device: every block times its scale, the
-stored triangle (`A.uplo`) filled and the other triangle zero. (vicki-clean, from live, item 8; `T_Base` as fix E.)
+stored triangle (`A.uplo`) filled and the other triangle zero.
 """
 function reconstruct_matrix(A::TriMixedPrec{T_Base}) where {T_Base}
     B = A.Base !== nothing ? A.Base : A.OffDiag

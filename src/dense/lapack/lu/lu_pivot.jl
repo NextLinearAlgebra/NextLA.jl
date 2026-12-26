@@ -39,10 +39,12 @@ end
 LinearAlgebra.lu!(A::NextLAMatrix{<:BlasFloat}; check::Bool = true, allowsingular::Bool = false) = LinearAlgebra.lu!(A, RowMaximum(); check, allowsingular)
 
 """
+    lu!(A::NextLAMatrix, RowMaximum(); check=true, allowsingular=false) -> LinearAlgebra.LU
+
 Computes an LU factorization of a general M-by-N matrix A using partial pivoting with row exchanges.
 The factorization has form 
     A = P * L * U
-where P is a permutation matrix, L is lower triangula with unit diagonal elements (lower trapezoidal if m > n),
+where P is a permutation matrix, L is lower triangular with unit diagonal elements (lower trapezoidal if m > n),
 and U is upper triangular (upper trapezoidal if m < n)
 
 This is the recursive form of the algorithm.
@@ -180,7 +182,7 @@ end
 Computes an LU factorization of a general M-by-N matrix A using partial pivoting with row exchanges.
 The factorization has form 
     A = P * L * U
-where P is a permutation matrix, L is lower triangula with unit diagonal elements (lower trapezoidal if m > n),
+where P is a permutation matrix, L is lower triangular with unit diagonal elements (lower trapezoidal if m > n),
 and U is upper triangular (upper trapezoidal if m < n)
 
 This is the recursive form of the algorithm. `T` must be a BLAS float: `Float32`, `Float64`,
@@ -192,7 +194,7 @@ This is the recursive form of the algorithm. `T` must be a BLAS float: `Float32`
     - On exit, the factors L and U from the factorization A = P * L * U; the unit diagonal elements of L are not stored
 
 - 'ipiv' : dimension (min(m,n))
-    - the pivot indicies; for 1 <= i <= min(m,n), row i of the matrix was interchanged with row ipiv[i]
+    - the pivot indices; for 1 <= i <= min(m,n), row i of the matrix was interchanged with row ipiv[i]
 
 - 'info' : an `Int`; the value passed in is ignored. The status comes back as the third
   element of the returned tuple:

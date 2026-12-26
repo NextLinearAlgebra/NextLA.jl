@@ -44,8 +44,8 @@ end
 `C = alpha * A * A' + beta * C` on the `C.uplo` triangle of the recursive block form.
 The scale of an off-diagonal block divides `alpha`; a leaf with a scale takes `A` divided by the scale's square
 root, so that `A * A'` stays in range. An update into a `Float16` block sums in `Float32` (a `Float32` copy of
-the block, then rounded back); a `Float64` leaf updated by narrower rows is computed in `Float64`. Above
-4096 rows the two halves run as `@async` tasks. Returns `C`.
+the block, then rounded back); a `Float64` leaf updated by narrower rows is computed in `Float64`. The two
+halves run as `@async` tasks when the first has more than 4096 rows. `A` and `C` must be on an NVIDIA GPU. Returns `C`.
 """
 function syrk_recursive_mxp!(
     alpha::Number, A::AbstractMatrix, beta::Number,

@@ -148,13 +148,11 @@ makedocs(;
                     "GEMM" => "api/dense/blas/gemm.md",
                     "TRSM and TRMM" => "api/dense/blas/trsm.md",
                     "SYRK" => "api/dense/blas/syrk.md",
-                    "AXPY and GERC" => "api/dense/blas/axpy_gerc.md",
                 ],
                 "LAPACK" => [
                     "Cholesky" => "api/dense/lapack/cholesky.md",
                     "LU" => "api/dense/lapack/lu.md",
                     "QR" => "api/dense/lapack/qr.md",
-                    "Rotations" => "api/dense/lapack/rotations.md",
                 ],
             ],
             "Mixed precision" => [

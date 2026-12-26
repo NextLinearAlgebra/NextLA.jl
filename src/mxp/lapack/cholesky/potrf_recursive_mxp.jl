@@ -4,8 +4,8 @@
 Cholesky factorization in place on the recursive block form: `A = L * L'` for `A.uplo == 'L'`, `A = U' * U` for `'U'`. At
 each level: the top-left block is factored recursively, the off-diagonal block is solved against it
 (`trxm_recursive_mxp!`), and the bottom-right block is updated with `syrk_recursive_mxp!` and factored recursively. A leaf
-is factored by cuSOLVER `potrf`, with leaf size `block_size` inside the dense
-recursion. A scaled leaf is divided by `sqrt(scale)` after factoring so that it again holds L / scale.
+is factored by `potrf_recursive!` with `block_size`, so `A` must be on an NVIDIA GPU. A scaled leaf is divided
+by `sqrt(scale)` after factoring so that it again holds L / scale.
 Throws `PosDefException` at the failing row of the whole matrix if `A` is not positive definite. Returns `A`.
 """
 function potrf_recursive_mxp!(A::SymmMixedPrec, block_size::Integer=4096)

@@ -2,9 +2,13 @@
 
 NextLA's mixed-precision and dense routines against the vendor libraries on one GPU, an NVIDIA GB10 (DGX Spark). How it was measured is at [the end](@ref bench-method).
 
+!!! note
+    These runs were made before the routines were simplified and renamed to `<routine>_recursive!` and
+    `<routine>_recursive_mxp!`. The page uses the new names; the numbers of the present code can differ.
+
 ## [Mixed precision](@id bench-paper3)
 
-The routines of paper [3] ([Citing NextLA](@ref citing-citing-nextla)) on recursively split matrices whose blocks are stored in different precisions ([Mixed precision](@ref)), as NextLA's speed over the vendor library at the leaf precision. A configuration lists each level's off-diagonal precision, then the leaf's: `[F16, F16, F32]` has two levels of `Float16` blocks and `Float32` leaves. The table gives each routine's fastest configuration with `Float32` leaves at its largest size, against the vendor routine in `Float32`.
+The routines of paper [3] ([Citing NextLA](@ref citing-citing-nextla)) on recursively split matrices whose blocks are stored in different precisions ([Mixed precision](@ref manual-mixed-precision)), as NextLA's speed over the vendor library at the leaf precision. A configuration lists each level's off-diagonal precision, then the leaf's: `[F16, F16, F32]` has two levels of `Float16` blocks and `Float32` leaves. The table gives each routine's fastest configuration with `Float32` leaves at its largest size, against the vendor routine in `Float32`.
 
 | Routine | Fastest configuration | n | × vendor `Float32` | Error (n) |
 |:---|---:|---:|---:|---:|
@@ -15,7 +19,7 @@ The routines of paper [3] ([Citing NextLA](@ref citing-citing-nextla)) on recurs
 | GEMM | `[F16, F16, F32]` | 64K | **1.77×** | 3.1e-04 (16K) |
 | LU | `[F16×4, F32]` | 64K | **5.17×** | 1.6e-06 (16K) |
 
-### [Cholesky: `potrf_recursive!` on `SymmMixedPrec`](@id bench-potrf)
+### [Cholesky: `potrf_recursive_mxp!` on `SymmMixedPrec`](@id bench-potrf)
 
 NextLA's speed over cuSOLVER `potrf` at the leaf precision, one panel per configuration (log scale; above 1× is faster than the vendor library).
 
@@ -58,7 +62,7 @@ NextLA's speed over cuSOLVER `potrf` at the leaf precision, one panel per config
 
 Error: ``\|A - LL^T\|_F / \|A\|_F`` in `Float64`, on ``(R/\sqrt{n})(R/\sqrt{n})^T + 10nI`` with ``R`` uniform random. Build is the container build alone; it is also inside every timed call.
 
-### [SYRK: `recsyrk!` into `SymmMixedPrec`](@id bench-syrk)
+### [SYRK: `syrk_recursive_mxp!` into `SymmMixedPrec`](@id bench-syrk)
 
 NextLA's speed over cuBLAS `syrk` at the leaf precision, one panel per configuration (log scale; above 1× is faster than the vendor library).
 
@@ -83,7 +87,7 @@ NextLA's speed over cuBLAS `syrk` at the leaf precision, one panel per configura
 
 Error: Frobenius error of the lower triangle against cuBLAS in `Float64`. Build is the container build alone; it is also inside every timed call.
 
-### [TRSM: `unified_rectrxm!` with `TriMixedPrec`](@id bench-trsm)
+### [TRSM: `trxm_recursive_mxp!` with `TriMixedPrec`](@id bench-trsm)
 
 NextLA's speed over cuBLAS `trsm` at the leaf precision, one panel per configuration (log scale; above 1× is faster than the vendor library).
 
@@ -111,7 +115,7 @@ NextLA's speed over cuBLAS `trsm` at the leaf precision, one panel per configura
 
 Error: Frobenius error of ``X`` against cuBLAS `trsm` in `Float64`. ``B`` is stored in the first off-diagonal precision, so a `Float16` one sets the error. Build is the container build alone; it is also inside every timed call. – in × vendor: the vendor routine did not run at that size (`Float64` above 32K needs more memory).
 
-### [TRMM: `unified_rectrxm!` with `TriMixedPrec`](@id bench-trmm)
+### [TRMM: `trxm_recursive_mxp!` with `TriMixedPrec`](@id bench-trmm)
 
 NextLA's speed over cuBLAS `trmm` at the leaf precision, one panel per configuration (log scale; above 1× is faster than the vendor library).
 
@@ -139,7 +143,7 @@ NextLA's speed over cuBLAS `trmm` at the leaf precision, one panel per configura
 
 Error: Frobenius error of the product against cuBLAS `trmm` in `Float64`. Build is the container build alone; it is also inside every timed call. – in × vendor: the vendor routine did not run at that size (`Float64` above 32K needs more memory).
 
-### [GEMM: `recgemm!` into `FullMixedPrec`](@id bench-gemm)
+### [GEMM: `gemm_recursive_mxp!` into `FullMixedPrec`](@id bench-gemm)
 
 NextLA's speed over cuBLAS `gemm` at the leaf precision, one panel per configuration (log scale; above 1× is faster than the vendor library).
 
@@ -168,7 +172,7 @@ NextLA's speed over cuBLAS `gemm` at the leaf precision, one panel per configura
 
 Error: ``\|C - C_{64}\|_F / \|C_{64}\|_F`` against cuBLAS in `Float64`. Build is the container build alone; it is also inside every timed call.
 
-### [LU: `lu_recursive!` on `FullMixedPrec`](@id bench-lu)
+### [LU: `lu_recursive_mxp!` on `FullMixedPrec`](@id bench-lu)
 
 NextLA's speed over cuSOLVER `getrf` at the leaf precision, one panel per configuration (log scale; above 1× is faster than the vendor library).
 
@@ -284,12 +288,12 @@ The same routines on plain matrices in one precision, at 4K to 32K: the sizes th
 </details>
 ```
 
-NextLA's routines: `recgemm!`, `recsyrk!` (smallest block 256), `unified_rectrxm!`, `potrf_recursive!` (block 4096) and `lu_recursive!` (block 2048), on plain matrices. Errors as for the mixed-precision routines, at every size.
+NextLA's routines: `gemm_recursive!`, `syrk_recursive!` (smallest block 256), `trxm_recursive!`, `potrf_recursive!` (block 4096) and `lu_recursive!` (block 2048), on plain matrices. Errors as for the mixed-precision routines, at every size.
 
 ## [How it was measured](@id bench-method)
 
 - **Machine:** an NVIDIA DGX Spark: a GB10 GPU (compute capability 12.1) with 121 GB of memory shared with the CPU.
-- **Code:** NextLA as in this release, on Julia 1.10.14 and CUDA.jl 6.4.2. Each NextLA time is compared with the vendor routine timed on the same machine in the same set of runs.
+- **Code:** NextLA before the routines were simplified and renamed, on Julia 1.10.14 and CUDA.jl 6.4.2. Each NextLA time is compared with the vendor routine timed on the same machine in the same set of runs.
 - **Timing:** one untimed warm-up call, then 5 timed calls (3 when the first takes over 10 s); the fastest is kept. Each call ends with `CUDA.device_synchronize()`, so work started in `@async` tasks is inside the time. The mixed-precision container is built inside the timed call; its build is also timed on its own. The GPU is idle before each point.
 - **Inputs:** Cholesky, uniform random plus ``nI`` (Pure `Float16`: scaled to the `Float16` range, plus ``100I``); SYRK, ``C \leftarrow C - AA^T`` with ``A = 0.1\,\mathrm{randn}`` in the leaf precision and ``C = 0``; TRSM and TRMM, left side, upper triangle, no transpose, ``\alpha = 0.5``, ``A`` uniform random plus ``nI``; GEMM, ``C \leftarrow C - AB`` with ``A`` and ``B`` ``0.1\,\mathrm{randn}`` in the leaf precision and ``C = 0``; LU, uniform random plus ``2nI``, unpivoted. Where a `Float16` copy could overflow, the input is multiplied by ½ or ¼. Standard flop counts.
 - **Sizes:** mixed precision 16K, 32K and 64K; dense 4K to 32K. Not measured: `Float64` SYRK, TRSM and TRMM at 64K (more memory than the GB10 has), and GEMM at 64K in `Float64`, `[F16, F32, F64]` and `[F16×4, F32]` (out of memory).
@@ -298,13 +302,5 @@ NextLA's routines: `recgemm!`, `recsyrk!` (smallest block 256), `unified_rectrxm
 
 ## [Run it on your machine](@id bench-run)
 
-`benchmark/run.jl` in the repository runs these benchmarks with the same inputs, configurations and timing. From the NextLA folder, set it up once, then run every routine:
-
-```bash
-julia --project=benchmark -e 'using Pkg; Pkg.develop(path="."); Pkg.instantiate()'
-julia --project=benchmark -e 'using Pkg; Pkg.add("CUDA")'
-julia --project=benchmark benchmark/run.jl all out.jsonl         # mixed precision
-julia --project=benchmark benchmark/run.jl dense all out.jsonl   # dense
-```
-
-The options and the results file are described in [Running the benchmarks](../dev/benchmarks.md) (`benchmark/README.md`).
+`benchmark/run.jl` in the repository times the same six routines against the vendor libraries. How to set it up, its options
+and its results file are in [Running the benchmarks](../dev/benchmarks.md) (`benchmark/README.md`).

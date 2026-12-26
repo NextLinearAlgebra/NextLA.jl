@@ -16,8 +16,9 @@ integer indices forward to the wrapped matrix.
   `ComplexF64` with the default pivoting (`RowMaximum()`), and returns a `LinearAlgebra.LU`.
   Other element types, or other pivots (`NoPivot()`, `RowNonZero()`, `CompletePivoting()`),
   use NextLA's generic loop and return a `NextLA.LU`.
-- `BLAS.gemm!`, `BLAS.syrk!`, `BLAS.herk!`, `BLAS.syr2k!` and `BLAS.her2k!` on
-  `NextLAMatrix` arguments pass the wrapped matrices through to the system BLAS.
+- `LinearAlgebra.BLAS.gemm!`, `LinearAlgebra.BLAS.syrk!`, `LinearAlgebra.BLAS.herk!`,
+  `LinearAlgebra.BLAS.syr2k!` and `LinearAlgebra.BLAS.her2k!` on `NextLAMatrix` arguments
+  pass the wrapped matrices through to the system BLAS.
 """
 mutable struct NextLAMatrix{T} 
     data::Matrix{T}

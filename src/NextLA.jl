@@ -7,21 +7,16 @@ using KernelAbstractions: @kernel, @index, @groupsize, @localmem, @private, @syn
 using GPUArrays: AnyGPUArray
 
 """
-    lamch(::Type{T}, cmach) where{T<: Number}
+    lamch(::Type{T}, cmach) where {T<:Number}
 
-Determines single / double precision machine parameters
+Machine parameters of the real type `T`, as LAPACK's `lamch` defines them.
 
 # Arguments
-- T : type, currently only tested Float32 and Float64
-- 'cmach' : specifies the value to be returned by lamch
-    - = 'E': returns eps
-    - = 'S': returns sfmin
-    - = 'P': returns eps*base
-    
-    - where
-        - eps = relative machine precision
-        - sfmin = safe min, such that 1/sfmin does not overflow
-        - base = base of the machine
+- `T`: the type, tested for `Float32` and `Float64`
+- `cmach`: which value to return
+    - 'E': the unit roundoff, `eps(T) / 2`
+    - 'S': the safe minimum, the smallest number whose inverse does not overflow
+    - anything else, usually 'P': `eps(T)`, the unit roundoff times the base 2
 """
 function lamch(::Type{T}, cmach) where{T<: Number}
     ep = eps(T) 

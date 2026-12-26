@@ -19,31 +19,30 @@ as returned by geqrt!. Q is of order m if side = 'L' and of order n if side = 'R
   - 'R': Apply Q or Q^H from the right
 - `trans`: Character specifying transpose operation
   - 'N': No transpose, apply Q
-  - 'C': Conjugate transpose, apply Q^H
+  - 'C': Conjugate transpose, apply Q^H; 'T' does the same, also for complex types
 - `m`: Number of rows of matrix C (≥ 0)
 - `n`: Number of columns of matrix C (≥ 0)
 - `k`: Number of elementary reflectors defining Q
   - If side = 'L': m ≥ k ≥ 0
   - If side = 'R': n ≥ k ≥ 0
-- `ib`: Inner block size (≥ 0)
+- `ib`: Inner block size (> 0, unless `m`, `n` or `k` is 0)
 - `A`: Matrix of dimension (lda, k) containing reflector vectors
   The i-th column contains the vector defining elementary reflector H(i),
   as returned by geqrt! in the first k columns
 - `lda`: Leading dimension of array A
   - If side = 'L': lda ≥ max(1,m)
   - If side = 'R': lda ≥ max(1,n)
-- `T`: ib×k triangular factor of the block reflector
-  T is upper triangular by blocks (economic storage)
+- `T_matrix`: ib×k triangular factors of the block reflectors, as returned by geqrt!
 - `C`: m×n matrix to be transformed (modified in-place)
-- `work`: Workspace array
+- `work`: Workspace matrix, n×ib if side = 'L' and m×ib if side = 'R'
 
 # Algorithm
 The routine applies Q using the compact WY representation stored in A and T.
 It processes the elementary reflectors in blocks of size ib, using efficient
 block operations (larfb!) for high performance.
 
-The order of applying blocks depends on side and trans parameters to ensure
-numerical stability and efficiency.
+Blocks are applied from first to last for Q^H * C and C * Q, and from last to
+first for Q * C and C * Q^H.
 
 # Notes
 This is a core computational routine for applying orthogonal transformations
@@ -160,7 +159,7 @@ to a general matrix C.
   - 'R': Apply Q from right (C*Q or C*Q^H)
 - `trans`: Character specifying transpose operation  
   - 'N': Apply Q (no transpose)
-  - 'C': Apply Q^H (conjugate transpose)
+  - 'C': Apply Q^H (conjugate transpose); 'T' does the same, also for complex types
 - `A`: QR factorization result from geqrt! (contains reflector vectors)
 - `T`: Block reflector coefficient matrix from geqrt!. The block size is `ib = size(T, 1)`.
 - `C`: Matrix to transform (modified in-place)

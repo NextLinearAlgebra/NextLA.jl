@@ -1,7 +1,8 @@
 """
-Unified recursive function for triangular matrix solve (TRSM) and multiply (TRMM) operations.
+    trxm_recursive_mxp!(side, uplo, trans, diag, alpha, func, A, B) -> B
+    trxm_recursive_mxp!(side, uplo, trans, alpha, func, A, B) -> B
 
-This function supports both solving triangular systems of equations and performing triangular matrix multiplications.
+Triangular solve (TRSM) or multiply (TRMM) with a mixed-precision `A`, in place on `B`.
 
 Arguments:
 - side::Char: Specifies the side of the operation:
@@ -13,20 +14,22 @@ Arguments:
 - trans::Char: Specifies the transposition operation:
     - 'N': No transpose.
     - 'T': Transpose.
-    - 'C': Conjugate transpose.
-- diag::Char: Specifies whether the matrix is unit triangular.
+    - 'C': Same as 'T', since the containers are real.
+- diag::Char: Specifies the diagonal:
+    - 'N': Use the stored diagonal. The form without `diag` takes this one.
+    - 'U': Take the diagonal as ones.
 - alpha::Number: Scalar multiplier applied to the operation.
 - func::Char: Specifies the function type:
-    - 'S': Solve (TRSM, A * X = alpha * B).
+    - 'S': Solve (TRSM, A * X = alpha * B or X * A = alpha * B).
     - 'M': Multiply (TRMM, Update B = alpha * A * B or alpha * B * A).
-- A::AbstractMixedPrec: The triangular matrix, with mixed precision data structure.
-- B::StridedMatrix: The matrix to multiply or solve for.
+- A: The triangular matrix, a `TriMixedPrec`, `SymmMixedPrec` or `FullMixedPrec`; only its `uplo` triangle is used.
+- B::AbstractMatrix: The matrix to multiply or solve for.
 
 Returns:
 - Updated matrix `B` after performing the specified operation.
 
 Notes:
-- The function modifies `B` in place.
+- `A` and `B` must be on an NVIDIA or AMD GPU.
 - The flags can be lower case. A wrong flag throws an `ArgumentError`, a `B` that does not fit `A` a `DimensionMismatch`.
 - `uplo` must be `A.uplo` for a `SymmMixedPrec` or `TriMixedPrec`. Pass `A` itself with `trans = 'T'`, not `transpose(A)`.
 """

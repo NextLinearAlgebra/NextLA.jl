@@ -93,15 +93,14 @@ end
 """
     ttmqr!(side, trans, A1, A2, V, T)
     
-Helper function for triangular-trapezoidal matrix transformation.
+Apply the orthogonal matrix Q of `ttqrt!` to the pair [A1; A2] from the left or [A1 A2] from the right.
 
 # Arguments
 - `side`: 'L' (left) or 'R' (right)
-- `trans`: 'N' (no transpose) or 'C' (conjugate transpose)  
-- `A1`: Upper triangular matrix to be updated
-- `A2`: Trapezoidal matrix to be updated
-- `V`: Reflector vectors matrix
-- `T`: Block reflector matrix. The block size is `ib = size(T, 1)`.
+- `trans`: 'N' (no transpose) or 'C' (conjugate transpose); 'T' is the same as 'C'
+- `A1`, `A2`: The matrices to transform
+- `V`: The reflector vectors, the second matrix after `ttqrt!`
+- `T`: Block reflector coefficients from `ttqrt!`. The block size is `ib = size(T, 1)`.
 
 # Returns
 - `nothing`. `A1` and `A2` are transformed in place.

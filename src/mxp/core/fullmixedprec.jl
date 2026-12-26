@@ -67,7 +67,7 @@ end
 """
     reconstruct_matrix(A::FullMixedPrec{T_Base})
 
-The matrix `A` holds, as one dense `T_Base` matrix on `A`'s device: every block times its scale (fix E).
+The matrix `A` holds, as one dense `T_Base` matrix on `A`'s device: every block times its scale.
 """
 function reconstruct_matrix(A::FullMixedPrec{T_Base}) where {T_Base}
     B = A.Base !== nothing ? A.Base : A.A21

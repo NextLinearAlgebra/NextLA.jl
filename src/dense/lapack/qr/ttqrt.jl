@@ -118,15 +118,15 @@ end
 """
     ttqrt!(A, B, T_mat) -> nothing
     
-Helper for triangular-triangular QR factorization.
+QR factorization of two upper triangular matrices on top of each other, [A; B].
 
 # Arguments
-- `A`: Upper triangular matrix (m × n), only upper triangle is accessed
-- `B`: Upper triangular matrix (m2 × n2), m2 and n2 must equal size of A
-- `T_mat`: ib × nb block reflector matrix
+- `A`: Upper triangular matrix (m × n), overwritten with R
+- `B`: Upper triangular matrix of the same size, overwritten with the reflector vectors. A different
+  number of columns throws `ArgumentError`; the number of rows is not checked
+- `T_mat`: ib × n matrix, filled with the block reflector coefficients. The block size is `ib = size(T_mat, 1)`
 
-# Returns
-- Modified `A` and `B` matrices in-place
+Only the upper triangles of `A` and `B` are used. Returns `nothing`.
 
 # Examples
 ```jldoctest

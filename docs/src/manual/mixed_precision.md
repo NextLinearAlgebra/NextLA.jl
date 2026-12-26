@@ -2,11 +2,11 @@
 CurrentModule = NextLA.MixedPrecision
 ```
 
-# Mixed precision
+# [Mixed precision](@id manual-mixed-precision)
 
 The `NextLA.MixedPrecision` submodule stores a matrix as a **tree of blocks, each level in its own
 floating-point type**, and runs recursive GEMM, triangular solve/multiply, SYRK, Cholesky and LU
-directly on that tree. Off-diagonal blocks, which usually carry less of the matrix's norm, can be
+directly on that tree, on a GPU. Off-diagonal blocks, which usually carry less of the matrix's norm, can be
 stored in `Float16`, `BFloat16` or even 8-bit floats, while the diagonal leaves stay in `Float32`
 or `Float64`.
 
@@ -72,8 +72,9 @@ All of them are `AbstractMatrix` subtypes, so `size`, `M[i, j]` and `eltype` wor
 `transpose(M)` and `M'` return a lazy transposed wrapper, except for a `SymmMixedPrec`, which is its
 own transpose: they return `M` itself.
 
-Each example on this page stands on its own and ends with a check that prints `true`. They are run
-as doctests every time the documentation is built.
+Each example on this page stands on its own and ends with a check that prints `true`. The containers can be built and
+read on the CPU, and those examples are run every time the documentation is built; the examples of the
+[routines](@ref mxp-routines) need an NVIDIA GPU.
 
 ```jldoctest
 using NextLA, NextLA.MixedPrecision
@@ -99,13 +100,11 @@ storage type is stored as `A_block / s`, and reads return `stored * s`. Unscaled
 - Scale factors are always `Float32`.
 - A block that would need a scale beyond `floatmax(Float32)` throws an `ArgumentError`, when the
   container is built and when an update would raise the scale that far.
-- Updates (GEMM, SYRK) of an off-diagonal block narrower than `Float32`, and solves of an
-  off-diagonal block narrower than the leaves, raise the block's scale when the result passes the
-  range of its type. Leaves and wider blocks keep their scale, and an update whose result overflows
-  the `Float32` working copy itself is stored as `Inf` without an error.
-- Leaves of [`lu_recursive!`](@ref) and [`potrf_recursive!`](@ref) must be unscaled: one scale
-  cannot hold both `L` and `U`, and a Cholesky factor does not scale with its block. A scaled leaf
-  throws an `ArgumentError`.
+- Updates and solves of an off-diagonal block narrower than `Float32` raise the block's scale when the result passes the
+  range of its type; the update is then computed again in `Float32`. Leaves and wider blocks keep their scale, and an
+  update that overflows `Float32` itself is stored as `Inf` without an error.
+- The leaves of [`lu_recursive_mxp!`](@ref) and [`potrf_recursive_mxp!`](@ref) may be scaled: after factoring, a leaf
+  again holds its factor divided by the scale.
 
 The same block quantization is available on its own:
 
@@ -153,54 +152,42 @@ The leaf type is the coarsest type in `U` that is at least as fine as `eltype(A)
 of `Float32`, so the result is always a valid `precisions` argument when `U` contains `Float32` or
 `Float64`.
 
-## Routines
+## [Routines](@id mxp-routines)
 
-The routines below extend the dense NextLA functions of the same name with methods for the
-containers. They walk the block tree, call the dense routines on the leaves and GEMM or a
-triangular solve on the off-diagonal blocks. [`recgemm!`](@ref), [`recsyrk!`](@ref) and
-[`lu_recursive!`](@ref) run independent parts as concurrent tasks for large matrices: on a GPU each
-task has its own stream, so their kernels can overlap; on the CPU they take turns, so they do not
-compete with BLAS's own threads.
+Each routine walks the block tree, calls the dense routine on the leaves, and GEMM or a triangular solve on the
+off-diagonal blocks. It has the name of the dense routine with `_mxp`.
 
 | Routine                                                      | Container argument    | Computes                                      |
 |:-------------------------------------------------------------|:----------------------|:----------------------------------------------|
-| [`recgemm!(α, A, B, β, C)`](@ref recgemm!)                   | `C::FullMixedPrec`    | `C = αAB + βC`                                |
-| [`recsyrk!(α, A, β, C)`](@ref recsyrk!)                      | `C::SymmMixedPrec`    | `C = αAAᵀ + βC` on `C.uplo`                   |
-| [`potrf_recursive!(A)`](@ref potrf_recursive!)               | `A::SymmMixedPrec`    | Cholesky, in place                            |
-| [`lu_recursive!(A)`](@ref lu_recursive!)                     | `A::FullMixedPrec`    | unpivoted LU, in place                        |
-| [`unified_rectrxm!(side, uplo, trans, α, func, A, B)`](@ref unified_rectrxm!) | `A::FullMixedPrec`, `SymmMixedPrec`, `TriMixedPrec` | triangular solve (`'S'`) or multiply (`'M'`) |
+| [`gemm_recursive_mxp!(α, A, B, β, C)`](@ref gemm_recursive_mxp!) | `C::FullMixedPrec`    | `C = αAB + βC`                            |
+| [`syrk_recursive_mxp!(α, A, β, C)`](@ref syrk_recursive_mxp!) | `C::SymmMixedPrec`    | `C = αAAᵀ + βC` on `C.uplo`                  |
+| [`potrf_recursive_mxp!(A)`](@ref potrf_recursive_mxp!)       | `A::SymmMixedPrec`    | Cholesky, in place                            |
+| [`lu_recursive_mxp!(A)`](@ref lu_recursive_mxp!)             | `A::FullMixedPrec`    | unpivoted LU, in place                        |
+| [`trxm_recursive_mxp!(side, uplo, trans, α, func, A, B)`](@ref trxm_recursive_mxp!) | `A::FullMixedPrec`, `SymmMixedPrec`, `TriMixedPrec` | triangular solve (`'S'`) or multiply (`'M'`) |
 
-With an off-diagonal block narrower than `Float32`, [`recgemm!`](@ref) (and so the updates of
-[`lu_recursive!`](@ref)) first rounds wider operands to the block's type, each with a scale, so the
-product's error is that of the block's storage. A `Float16` block is then updated in place with
-`Float32` sums, on tensor cores on a GPU, and its scale is raised if the result overflows. On Metal
-and oneAPI, which have no mixed-type GEMM, the operands are not rounded and the product runs in
-`Float32`. When the top-level off-diagonal blocks are narrower than `Float32`, the `Float32` GEMMs
-inside `lu_recursive!` may run on TF32 tensor cores on CUDA, which keeps the error at the level the
-`Float16` blocks already cost. `recgemm!` called on its own keeps them in `Float32`.
+How the updates are computed:
 
-[`recsyrk!`](@ref) updates a `Float64` leaf from `Float16` or `Float32` rows by forming the product in
-`Float32` (summed in `Float32`) and adding it into the leaf in `Float64`; the leaf itself is never
-rounded. This runs at the speed of a `Float32` update but adds `Float32` rounding to it. In a
-Cholesky with `Float64` leaves directly under `Float32` blocks (`precisions = [Float32, Float64]`),
-the error can grow several-fold: about 9× on ``AA^T + nI`` with uniform random ``A``, to about
-``2 \times 10^{-7}``. With `Float16` blocks above the leaves, their error dominates and the update
-adds nothing visible.
+- **GEMM** converts `A` and `B` to the type of each block and sums in that type, so a `Float16` block sums in `Float16`.
+  The updates of the LU are such GEMMs.
+- **SYRK** sums an update of a `Float16` block in `Float32` and rounds it back. A `Float64` leaf is computed in `Float64`.
+- **Triangular solve and multiply** convert the part of `B` that is multiplied to the type of the off-diagonal block, with a
+  scale for `Float16`. They sum in the block's type, and in `Float32` for a `Float16` block.
+- Large GEMM and SYRK updates run their independent parts as concurrent tasks.
 
 ### Example: Cholesky, then a triangular solve
 
-```jldoctest
-using NextLA, NextLA.MixedPrecision, LinearAlgebra
+```julia
+using NextLA.MixedPrecision, CUDA, LinearAlgebra
 
-A = rand(1024, 1024)
+A = CUDA.rand(Float64, 1024, 1024)
 S = A * A' + 1024I
 
 M = SymmMixedPrec(S, 'L'; precisions = DataType[Float32, Float64])
-potrf_recursive!(M)                    # M now holds the factor L
+potrf_recursive_mxp!(M)                # M now holds the factor L
 
 L = TriMixedPrec(M)                    # the factor as triangular: shares M's blocks, copies their scales
-b = rand(1024, 1)
-x = unified_rectrxm!('L', 'L', 'N', 1.0, 'S', L, copy(b))   # solve L x = b
+b = CUDA.rand(Float64, 1024, 1)
+x = trxm_recursive_mxp!('L', 'L', 'N', 1.0, 'S', L, copy(b))   # solve L x = b
 isapprox(reconstruct_matrix(L) * x, b; rtol = 1e-6)
 
 # output
@@ -210,15 +197,15 @@ true
 
 ### Example: LU
 
-```jldoctest
-using NextLA, NextLA.MixedPrecision, LinearAlgebra
+```julia
+using NextLA.MixedPrecision, CUDA, LinearAlgebra
 
-D = rand(1024, 1024) + 1024I           # diagonally dominant, so no pivoting is needed
+D = CuArray(rand(1024, 1024) + 1024I)  # diagonally dominant, so no pivoting is needed
 
 F = FullMixedPrec(D; precisions = DataType[Float32, Float64])
-lu_recursive!(F)
-LU = reconstruct_matrix(F)             # L below the diagonal, U on and above
-isapprox(UnitLowerTriangular(LU) * UpperTriangular(LU), D; rtol = 1e-5)
+lu_recursive_mxp!(F)
+LU = Array(reconstruct_matrix(F))      # L below the diagonal, U on and above
+isapprox(UnitLowerTriangular(LU) * UpperTriangular(LU), Array(D); rtol = 1e-5)
 
 # output
 
@@ -227,20 +214,20 @@ true
 
 ## Pitfalls
 
-- **No pivoting.** [`lu_recursive!`](@ref) on a `FullMixedPrec` does not pivot; use matrices that
+- **No pivoting.** [`lu_recursive_mxp!`](@ref) on a `FullMixedPrec` does not pivot; use matrices that
   need none (e.g. diagonally dominant).
-- **`uplo` must match.** For `SymmMixedPrec` and `TriMixedPrec`, `unified_rectrxm!` requires
+- **`uplo` must match.** For `SymmMixedPrec` and `TriMixedPrec`, `trxm_recursive_mxp!` requires
   `uplo == A.uplo` and throws an `ArgumentError` otherwise, since only that triangle is stored.
 - **Transposes.** To solve with `Aᵀ`, pass `trans = 'T'` rather than `transpose(A)`.
-  [`unified_rectrxm!`](@ref) and [`lu_recursive!`](@ref) throw an `ArgumentError` for a transposed
+  [`trxm_recursive_mxp!`](@ref) and [`lu_recursive_mxp!`](@ref) throw an `ArgumentError` for a transposed
   container (a `SymmMixedPrec` is its own transpose, so it passes unchanged), and so does
-  [`recgemm!`](@ref) for a transposed `C`.
-- **Recovering a Cholesky factor.** After `potrf_recursive!(M)`, use
+  [`gemm_recursive_mxp!`](@ref) for a transposed `C`.
+- **Recovering a Cholesky factor.** After `potrf_recursive_mxp!(M)`, use
   `reconstruct_matrix(TriMixedPrec(M))` for the dense factor; `reconstruct_matrix(M)` would mirror
   it into both triangles.
 - **Build `TriMixedPrec(M)` after the factorization.** It shares `M`'s blocks but copies their
-  scales, so build it after the last in-place update of `M` ([`potrf_recursive!`](@ref),
-  [`recsyrk!`](@ref)). One built before reads the updated blocks with the old scales, which can be
+  scales, so build it after the last in-place update of `M` ([`potrf_recursive_mxp!`](@ref),
+  [`syrk_recursive_mxp!`](@ref)). One built before reads the updated blocks with the old scales, which can be
   far off.
 - **`TiledTriMixedPrec`** is a storage format with `precisions` of at most two types (off-diagonal
   tiles, diagonal tiles) and a `threshold` for the tile size; the recursive routines above do not

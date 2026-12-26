@@ -1,14 +1,11 @@
 """
     pamm!(op, side, storev, direct, m, n, k, l, A1, A2, V, W)
 
-Parallel matrix multiplication kernel for block reflector applications.
-
-This routine performs specialized matrix operations needed in blocked orthogonal
-factorizations. It computes either:
+The matrix products of `parfb!`. It computes either:
 - W = A1 + op(V) * A2 (when op='W')
 - A2 = A2 - op(V) * W (when op='A')
 
-where op(V) is V, V^H, V^T depending on the storage and direction parameters.
+where op(V) is V or V^H, depending on `op`, `side` and `storev`.
 
 # Arguments
 - `op`: Operation type
@@ -23,28 +20,15 @@ where op(V) is V, V^H, V^T depending on the storage and direction parameters.
 - `direct`: Direction of reflector product
   - 'F': Forward (H = H₁H₂...Hₖ)
   - 'B': Backward (H = HₖHₖ₋₁...H₁)
-- `m`, `n`: Dimensions of matrices A1, A2, W
+- `m`, `n`: Dimensions of A2. A1 and W are used as k-by-n for side = 'L' and m-by-k for side = 'R'
 - `k`: Number of elementary reflectors
-- `l`: Number of columns/rows in triangular part of V
+- `l`: Size of the triangular part of V; 0 when V is a full rectangle
 - `A1`: First input matrix
 - `A2`: Second input/output matrix
 - `V`: Matrix containing reflector vectors
-- `W`: Workspace/output matrix
+- `W`: Output for op = 'W', input for op = 'A', which may also overwrite it
 
-# Algorithm
-The routine handles all combinations of storage formats and application sides
-efficiently by dispatching to specialized kernels. Each kernel exploits the
-structure of the reflector matrix V (triangular + rectangular parts) to
-minimize computational cost.
-
-# Input Validation
-All parameters are validated for correctness. Dimensions must be non-negative
-and leading dimensions must meet minimum requirements.
-
-# Notes
-This is a low-level computational kernel used internally by blocked QR
-and LQ factorization routines. It is optimized for performance with
-specific memory access patterns.
+A wrong flag or a negative dimension throws `ArgumentError`. Returns `nothing`.
 
 # Examples
 ```jldoctest
