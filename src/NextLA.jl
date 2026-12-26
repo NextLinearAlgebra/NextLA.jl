@@ -1,99 +1,76 @@
 module NextLA
 
-using LinearAlgebra
-import LinearAlgebra: Adjoint, Diagonal, Bidiagonal, Tridiagonal
-import LinearAlgebra: LowerTriangular, PosDefException, Transpose, UpperTriangular
-import LinearAlgebra: UnitLowerTriangular, UnitUpperTriangular, diagind, ishermitian, issymmetric
-import LinearAlgebra: PivotingStrategy, BlasFloat, BlasInt
-import LinearAlgebra: BLAS, LAPACK
-import LinearAlgebra.BLAS: @blasfunc
-using Random: Random
-using KernelAbstractions
-# @unroll: chol_kernel_register! unrolls over its register strip. TLRmodule
-# imports it separately, being its own module.
-using KernelAbstractions.Extras: @unroll
-
-# Core.BFloat16 exists from Julia 1.11; before that, no type (Union{}).
-const _BFloat16 = isdefined(Core, :BFloat16) ? Core.BFloat16 : Union{}
+using LinearAlgebra: LinearAlgebra, Adjoint, Transpose, UnitLowerTriangular, UpperTriangular, BlasFloat, BlasInt
+using LinearAlgebra: PivotingStrategy, NoPivot, RowMaximum, RowNonZero, lu!, lupivottype
+using KernelAbstractions: KernelAbstractions, get_backend
+using KernelAbstractions: @kernel, @index, @groupsize, @localmem, @private, @synchronize, @uniform
+using GPUArrays: AnyGPUArray
 
 """
-	lamch(::Type{T}, cmach) where{T<: Number}
+    lamch(::Type{T}, cmach) where {T<:Number}
 
-Determines single / double precision machine parameters
+Machine parameters of the real type `T`, as LAPACK's `lamch` defines them.
 
 # Arguments
-- T : type, currently only tested Float32 and Float64
-- 'cmach' : specifies the value to be returned by lamch
-	- = 'E': returns eps
-	- = 'S': returns sfmin
-	- = 'P': returns eps*base
-	
-	- where
-		- eps = relative machine precision
-		- sfmin = safe min, such that 1/sfmin does not overflow
-		- base = base of the machine
+- `T`: the type, tested for `Float32` and `Float64`
+- `cmach`: which value to return
+    - 'E': the unit roundoff, `eps(T) / 2`
+    - 'S': the safe minimum, the smallest number whose inverse does not overflow
+    - anything else, usually 'P': `eps(T)`, the unit roundoff times the base 2
 """
-function lamch(::Type{T}, cmach) where {T <: Number}
-	ep = eps(T)
-	one = oneunit(T)
-	rnd = one
+function lamch(::Type{T}, cmach) where{T<: Number}
+    ep = eps(T) 
+    one = oneunit(T)
+    rnd = one
 
-	if one == rnd
-		ep *= 0.5
-	end
+    if one == rnd
+        ep *= 0.5
+    end
 
-	if cmach == 'E'
-		return ep
-	elseif cmach == 'S'
-		sfmin = floatmin(T)
-		small = one / floatmax(T)
+    if cmach == 'E'
+        return ep
+    elseif cmach == 'S'
+        sfmin = floatmin(T)
+        small = one / floatmax(T)
 
-		if small >= sfmin
-			sfmin = small*(one + ep)
-		end
-		return sfmin
-	else # assume cmach = 'P'
-		# assume base of machine is 2
-		return ep*2
-	end
+        if small >= sfmin
+            sfmin = small*(one + ep)
+        end
+        return sfmin
+    else # assume cmach = 'P'
+        # assume base of machine is 2
+        return ep*2
+    end
 end
 
-# Backend capability traits. First, because both the GEMM machinery and TLR
-# read them, and the vendor extensions add methods to them.
-include("backend_traits.jl")
-include("recursion.jl")
-include("NextLAMatrix.jl")
-include("lu.jl")
-include("lu/factor.jl")
-include("trsm/trmm.jl")
-include("trsm/trsm.jl")
-include("trsm/rectrxm.jl")
-include("gemm/matmul.jl")
-include("gemm/gemm.jl")
-include("syrk/syrk.jl")
-include("cholesky/potrf_batched.jl")
-include("cholesky/cholesky.jl")
-include("trsm/batched.jl")
-include("lauu2.jl")
-include("lauum.jl")
+@inline _rec_split(n::Integer) = ispow2(n) ? n ÷ 2 : prevpow(2, n)
 
-include("geqrt.jl")
-include("geqr2.jl")
-include("larf.jl")
-include("larfg.jl")
-include("larft.jl")
-include("larfb.jl")
-include("unmqr.jl")
-include("gerc.jl")
-include("rotations/lartg.jl")
-include("tsqrt.jl")
-include("tsmqr.jl")
-include("parfb.jl")
-include("pamm.jl")
-include("axpy.jl")
-include("pemv.jl")
-include("ttmqr.jl")
-include("ttqrt.jl")
-include("mxp/mxp.jl")
+export trxm_recursive!
+export potrf_recursive!, syrk_recursive!
+export CompletePivoting, RowMaximum, RowNonZero, NoPivot, lupivottype, lu!, getrf2!, laswp
+export GEMM_ADD!, GEMM_SUB!
+export gemm_recursive!
+export LeftLowerTRMM!, LeftUpperTRMM!, RightLowerTRMM!, RightUpperTRMM!
+export LeftLowerTRSM!, LeftUpperTRSM!, RightLowerTRSM!, RightUpperTRSM!
+export tile_lu_factor!
+export NextLAMatrix
+export potrf!, trsm!, trmm!, syrk!, gemm!, gemmEx!
+export lu_recursive!
+export parfb!
+
+include("dense/core/NextLAMatrix.jl")
+include("dense/lapack/lu/lu_pivot.jl")
+include("dense/blas/trsm/trmm.jl")
+include("dense/blas/trsm/trsm_kernels.jl")
+include("dense/blas/trsm/trxm_recursive.jl")
+include("dense/blas/gemm/matmul.jl")
+include("dense/blas/syrk/syrk_recursive.jl")
+include("dense/lapack/lu/lu_tiled.jl")
+include("dense/blas/gemm/gemm_recursive.jl")
+include("dense/lapack/lu/lu_recursive.jl")
+include("dense/lapack/cholesky/potrf_recursive.jl")
+include("dense/lapack/qr/qr.jl")
+
+include("mxp/core/mxp.jl")
 
 end

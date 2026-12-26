@@ -1,17 +1,9 @@
-# LU leaf for NextLA.lu_recursive! and lu_recursive_nopiv! on CUDA: cuSOLVER's
-# getrf without pivoting. CUDA.jl's getrf! always pivots, and
-# LinearAlgebra.lu!(A, NoPivot()) falls back to scalar indexing on a CuArray, so
-# this calls cusolverDn?getrf with a null pivot array, which cuSOLVER documents
-# as "no pivoting", following CUDA.jl's own getrf! (lib/cusolver/dense.jl). A
-# zero pivot throws ZeroPivotException, as lu!(A, NoPivot()) does on the CPU.
-
-import LinearAlgebra
-
 for (bname, fname, elty) in ((:cusolverDnSgetrf_bufferSize, :cusolverDnSgetrf, :Float32),
                              (:cusolverDnDgetrf_bufferSize, :cusolverDnDgetrf, :Float64),
                              (:cusolverDnCgetrf_bufferSize, :cusolverDnCgetrf, :ComplexF32),
                              (:cusolverDnZgetrf_bufferSize, :cusolverDnZgetrf, :ComplexF64))
-    @eval function NextLA._lu_leaf!(A::CUDA.StridedCuMatrix{$elty})
+    @eval function NextLA.getrf_nopiv!(A::StridedCuMatrix{$elty})
+        stride(A, 1) == 1 || return _with_contig(NextLA.getrf_nopiv!, A)
         m, n = size(A)
         lda = max(1, stride(A, 2))
         dh = CUSOLVER.dense_handle()

@@ -1,15 +1,11 @@
 module NextLAAMDGPUExt
 
-using NextLA
-using AMDGPU
-using LinearAlgebra
+using NextLA: NextLA
+using AMDGPU: AMDGPU
 
-include("amdgpu/common.jl")
-include("amdgpu/gemm.jl")
 include("amdgpu/potrf.jl")
-include("amdgpu/syrk.jl")
 include("amdgpu/trsm.jl")
-include("amdgpu/rectrxm.jl")
-include("amdgpu/lu.jl")
+include("amdgpu/syrk.jl")
+include("amdgpu/gemm.jl")
 
 end
