@@ -1,6 +1,4 @@
 
-import LinearAlgebra: lupivottype
-
 """
     CompletePivoting()
 

@@ -1,7 +1,7 @@
 module NextLA
 
 using LinearAlgebra: LinearAlgebra, Adjoint, Transpose, UnitLowerTriangular, UpperTriangular, BlasFloat, BlasInt
-using LinearAlgebra: PivotingStrategy, NoPivot, RowMaximum, RowNonZero, lu!
+using LinearAlgebra: PivotingStrategy, NoPivot, RowMaximum, RowNonZero, lu!, lupivottype
 using KernelAbstractions: KernelAbstractions, get_backend
 using KernelAbstractions: @kernel, @index, @groupsize, @localmem, @private, @synchronize, @uniform
 using GPUArrays: AnyGPUArray
@@ -56,6 +56,7 @@ export tile_lu_factor!
 export NextLAMatrix
 export potrf!, trsm!, trmm!, syrk!, gemm!, gemmEx!
 export lu_recursive!
+export parfb!
 
 include("dense/core/NextLAMatrix.jl")
 include("dense/lapack/lu/lu_pivot.jl")

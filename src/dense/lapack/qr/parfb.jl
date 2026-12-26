@@ -269,5 +269,3 @@ function parfb!(side::Char, trans::Char, direct::Char, storev::Char, A1::Abstrac
     parfb!(side, trans, direct, storev, m1, n1, m2, n2, k, l,
           A1, A2, V, T_mat, work)
 end
-
-export parfb!
